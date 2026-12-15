@@ -1,3 +1,4 @@
+import {LiveSpeech,postAudio,replay,score,localClips} from './speech.js'
 import {createRoom,validRoom} from './room.js'
 import {Gate, wav, PeakHistory} from './gate.js'
 
@@ -12,28 +13,54 @@ function setMode(enabled) {
   $('empty').querySelector('p').textContent = !window.isSecureContext
     ? 'Captions from the room will appear here. You can also try a sample.'
     : enabled
-    ? 'Speak, then pause for captions. The sample uses simulated words.'
+    ? 'Start speaking for live captions. The sample uses simulated words.'
     : 'Turn on a microphone or try a sample. Speech will appear as numbered words.'
 }
 setMode(apple)
-$('examples').hidden = !config.local
+if (!config.local) {
+  $('examples').textContent = 'Recordings'
+  $('title').textContent = 'Recordings'
+  $('recordPanel').hidden = true
+  $('recordNotice').textContent = 'Only clips processed here are stored in this browser. When using Apple Speech, review recordings on the Mac.'
+}
 if (!isSecureContext) {
   $('micHelp').hidden = false
   if (host) $('notice').textContent = 'Open the full invite link from the Mac to join its room.'
 }
-async function postAudio(path, blob, headers={}) {
-  const response = await fetch(path,{method:'POST',body:blob,headers:{'X-Together':'audio',...headers}})
-  if (!response.ok) throw Error('Audio request failed')
-  return response.json()
+async function patch(id,data) {
+  if (!config.local) return localClips('reference',{id,...data})
+  const res = await fetch('examples/'+id,{method:'PATCH',headers:{'X-Together':'audio'},body:JSON.stringify(data)})
+  if (!res.ok) throw Error('Could not update recording')
 }
-async function transcribe(turn) {
-  const {id,name,color} = turn
-  try {
-    const result = await postAudio('transcribe',wav(turn.frames))
-    publish({id,name,color,text:result.text || '[No speech detected]'})
-  } catch {
-    publish({id,name,color,text:'[Apple Speech unavailable]'})
+function hex(value) {
+  return Array.from(new TextEncoder().encode(value),x=>x.toString(16).padStart(2,'0')).join('')
+}
+async function archive(blob, speaker, reference, result) {
+  if (!config.local) {
+    return localClips('save',{id:crypto.randomUUID(),time:Date.now()/1000,blob,
+      sentence:reference,info:{speaker}})
   }
+  // Save the audio even when the analyzer fails.
+  const item = await postAudio('examples',blob,{'X-Speaker':hex(speaker),'X-Sentence':hex(reference)})
+  if (result) {
+    result.then(async data=>{
+      await patch(item.id,data)
+      if ($('dialog').open) updateResult(item.id,data)
+    }).catch(()=>{ $('notice').textContent='Audio saved. Live transcript unavailable for this clip.' })
+  }
+  return item
+}
+function complete(turn) {
+  if (!turn.frames.length) return
+  save(turn)
+  if (turn.sample) return
+  const blob = wav(turn.frames)
+  const result = turn.live?.finish(blob)
+  archive(blob,turn.name,'',result).catch(()=>{
+    $('notice').textContent='Could not auto-save a clip. Download it from Clips before leaving.'
+  })
+  if (result) result.then(data=>turn.show(data.transcript || '[No speech detected]',false))
+    .catch(()=>turn.show('[Apple Speech unavailable]',false))
 }
 const active = new Map(), rows = new Map()
 const colors = ['#a6f2c3','#ffc59e','#9edcff','#e1bdff','#f4e090','#ffbcd7','#aff3ed','#d7d7ff']
@@ -137,6 +164,7 @@ function render(msg) {
       rows.delete(rows.keys().next().value)
     }
   }
+  row.classList.toggle('partial',!!msg.partial)
   row.lastChild.textContent = msg.text
   if (follow) feed.scrollTop = feed.scrollHeight
   $('latest').hidden = atBottom()
@@ -165,24 +193,25 @@ function receive(id, data, color) {
   const turn = active.get(id)
   if (typeof data === 'string' && /^(start|sample):/.test(data)) {
     const name = data.slice(data.indexOf(':')+1).slice(0,30) || 'Guest'
-    active.set(id,{id:crypto.randomUUID(),name,color,frames:[],words:[],real:apple && data.startsWith('start:')})
+    if (turn) complete(turn)
+    const next = {id:crypto.randomUUID(),name,color,frames:[],words:[],sample:data.startsWith('sample:')}
+    next.show = (text,partial=true)=>publish({id:next.id,name,color,text,partial})
+    if (apple && !next.sample) {
+      next.live = new LiveSpeech(next.show)
+      next.show('Listening…')
+    }
+    active.set(id,next)
   } else if (turn) {
     if (data === 'word' && turn.words.length < 250) {
-      if (turn.real) {
-        if (!turn.words.length) {
-          turn.words.push('…')
-          publish({id:turn.id,name:turn.name,color:turn.color,text:'Listening…'})
-        }
-        return
-      }
+      if (turn.live) return
       turn.words.push('word '+(turn.words.length+1))
       publish({id:turn.id,name:turn.name,color:turn.color,text:turn.words.join(' ')})
     } else if (data === 'end') {
-      save(turn)
-      if (turn.real && turn.frames.length) transcribe(turn)
+      complete(turn)
       active.delete(id)
     } else if (data?.byteLength === 640 && turn.frames.length < 760) {
       turn.frames.push(data)
+      turn.live?.push(data)
     }
   }
 }
@@ -333,7 +362,7 @@ try {
     beforeSwitch(){
       gate?.finish()
       for (const [id,turn] of active) {
-        if (turn.real) publish({id:turn.id,name:turn.name,color:turn.color,text:'[Transcription device changed]'})
+        complete(turn)
         active.delete(id)
       }
     }})
@@ -347,7 +376,7 @@ try {
 }
 window.addEventListener('pagehide', () => {
   stop()
-  finishTake(false)
+  finishTake(true)
   room?.close()
 })
 
@@ -366,18 +395,20 @@ $('examples').onclick = () => {
   if (gate && !stream) return
   stop()
   $('dialog').showModal()
+  $('dialog').scrollTop=0
   listExamples()
 }
 $('dismiss').onclick = () => $('dialog').close()
 $('dialog').onclose = () => {
-  finishTake(false)
+  finishTake(true)
   pauseOthers()
+  cancelReplays()
   resetTake()
 }
 function finishTake(keep) {
   if (!capture) return
   exampleMeter.stop()
-  const {ctx,source,worklet,frames} = capture
+  const {ctx,source,worklet,frames,live} = capture
   capture = null
   if (worklet) worklet.port.onmessage = null
   source?.getTracks().forEach(track => track.stop())
@@ -390,17 +421,37 @@ function finishTake(keep) {
   preview = URL.createObjectURL(take)
   $('playback').src = preview
   $('playback').hidden = false
-  $('record').textContent = 'Record again'
-  $('sentence').oninput()
-  if (!config.apple) return
   const current = generation
-  $('comparison').textContent = 'Transcribing on this Mac…'
-  postAudio('transcribe',take).then(({text})=>{
-    if (generation === current) $('comparison').textContent = 'Apple Speech — '+(text || 'No speech detected')
-  }).catch(()=>{
-    if (generation === current) $('comparison').textContent = 'Apple Speech unavailable. You can still save this take.'
-  })
+  const result = live?.finish(take)
+  result?.then(data=>{
+    if (generation===current) $('comparison').textContent='Apple Speech — '+(data.transcript || 'No speech detected')
+  }).catch(()=>{ if (generation===current) $('comparison').textContent='Apple Speech unavailable.' })
+  saveTake(result)
 }
+async function saveTake(result) {
+  const current = generation
+  $('record').disabled = $('sentence').disabled = $('save').disabled = true
+  try {
+    await archive(take,'',$('sentence').value.trim(),result)
+    if (current!==generation) return
+    resetTake()
+    $('sentence').value = ''
+    $('sentence').disabled = false
+    $('sentence').focus()
+    exampleMeter.start()
+    exampleMeter.stop()
+    $('saved').textContent = 'Saved. Review your take below.'
+    $('save').hidden = true
+    await listExamples()
+  } catch {
+    $('save').hidden = false
+    $('saved').textContent = 'Save failed. Retry before closing.'
+  } finally {
+    $('record').disabled = $('sentence').disabled = $('save').disabled = false
+  }
+}
+$('save').onclick = () => saveTake()
+
 $('record').onclick = async () => {
   if (capture) return finishTake(true)
   resetTake()
@@ -415,12 +466,17 @@ $('record').onclick = async () => {
     const source = await openMic()
     if (capture !== session) return source.getTracks().forEach(track=>track.stop())
     session.source = source
+    const current = generation
+    if (apple) session.live = new LiveSpeech(text=>{
+      if (current===generation) $('comparison').textContent='Apple Speech — '+text
+    })
     exampleMeter.live(source.getAudioTracks()[0])
     source.getAudioTracks()[0].onended = () => finishTake(true)
     const worklet = session.worklet = new AudioWorkletNode(ctx,'capture')
     worklet.port.onmessage = e => {
       exampleMeter.push(e.data.peak)
       frames.push(e.data.frame)
+      session.live?.push(e.data.frame)
       if (frames.length % 50 === 0) $('record').textContent = 'Stop recording · '+frames.length/50+' s'
       if (frames.length === 3000) finishTake(true)
     }
@@ -430,42 +486,17 @@ $('record').onclick = async () => {
     $('record').classList.add('on')
   } catch (e) {
     if (capture !== session) return
-    finishTake(false)
+    finishTake(true)
     $('saved').textContent = e.message
   }
 }
-$('sentence').oninput = () => $('save').disabled = !take || !$('sentence').value.trim()
-$('save').onclick = async () => {
-  const sentence = new TextEncoder().encode($('sentence').value.trim())
-  const hex = Array.from(sentence,x=>x.toString(16).padStart(2,'0')).join('')
-  const current = generation
-  $('save').disabled = $('record').disabled = $('sentence').disabled = true
-  try {
-    const {folder} = await postAudio('examples',take,{'X-Sentence':hex})
-    if (current === generation) {
-      resetTake()
-      $('sentence').value = ''
-      $('sentence').disabled = false
-      $('sentence').focus()
-      exampleMeter.start()
-      exampleMeter.stop()
-      $('saved').textContent = 'Saved in '+folder
-      listExamples()
-      $('record').textContent = 'Start recording'
-    }
-  } catch {
-    if (current === generation) $('saved').textContent = 'Save failed. Please retry.'
-  } finally {
-    $('record').disabled = $('sentence').disabled = false
-    $('sentence').oninput()
-  }
-}
-
 async function listExamples() {
   const library = $('library')
   try {
-    const {items} = await fetch('examples').then(r=>r.json())
-    $('libraryTitle').textContent = 'Saved examples ('+items.length+')'
+    const items = config.local ? (await fetch('examples').then(r=>r.json())).items
+      : (await localClips('list')).sort((a,b)=>b.time-a.time)
+    $('libraryTitle').textContent = 'Saved recordings ('+items.length+')'
+    cancelReplays()
     library.replaceChildren()
     if (!items.length) library.textContent = 'No saved examples yet.'
     for (const item of items) {
@@ -474,9 +505,8 @@ async function listExamples() {
       top.className = 'row'
       const remove = document.createElement('button')
       remove.textContent = 'Delete'
-      const url = 'examples/'+item.id
-      const text = document.createElement('p')
-      text.textContent = item.sentence
+      const url = config.local ? 'examples/'+item.id : URL.createObjectURL(item.blob)
+      row.dataset.id = item.id
       const audio = document.createElement('audio')
       audio.controls = true
       audio.preload = 'none'
@@ -487,16 +517,21 @@ async function listExamples() {
         audio.pause()
         remove.disabled = true
         try {
-          const res = await fetch(url,{method:'DELETE',headers:{'X-Together':'audio'}})
-          if (!res.ok) throw Error()
-          await listExamples()
+          if (config.local) {
+            const res = await fetch(url,{method:'DELETE',headers:{'X-Together':'audio'}})
+            if (!res.ok) throw Error()
+          } else await localClips('delete',item)
+          row.cleanup()
+          row.remove()
+          $('libraryTitle').textContent = 'Saved recordings ('+library.childElementCount+')'
         } catch {
           remove.disabled = false
           $('saved').textContent = 'Could not delete this example.'
         }
       }
-      top.append(new Date(item.time*1000).toLocaleString(),remove)
-      row.append(top,text,audio)
+      top.append((item.info.speaker || 'Example')+' · '+new Date(item.time*1000).toLocaleString(),remove)
+      row.append(top,audio)
+      review(row,item,url)
       library.append(row)
     }
   } catch { library.textContent = 'Could not load the saved examples.' }
@@ -505,3 +540,109 @@ function pauseOthers(current) {
   for (const el of $('dialog').querySelectorAll('audio')) if (el !== current) el.pause()
 }
 $('playback').onplay = () => pauseOthers($('playback'))
+
+function cancelReplays() {
+  for (const row of $('library').children) row.cleanup?.()
+}
+function updateResult(id,data) {
+  const row = $('library').querySelector('[data-id="'+id+'"]')
+  row?.result(data)
+}
+function review(row,item,url) {
+  row.append($('review').content.cloneNode(true))
+  const find = sel=>row.querySelector(sel)
+  const reference = find('textarea')
+  const saveRef = find('.reference')
+  const run = find('.run')
+  const trim = find('[type=checkbox]')
+  const [gateInput,pauseInput] = row.querySelectorAll('[type=number]')
+  const tests = []
+  find('a').href = url
+  find('a').download = item.id+'.wav'
+  reference.value = item.sentence
+  row.result = data=>{
+    Object.assign(item.info,data)
+    const {transcript,firstMs} = item.info
+    const timing = firstMs==null ? '' : ' · first text '+(firstMs/1000).toFixed(2)+' s'
+    find('.actual').textContent = transcript===undefined ? '' :
+      'Apple'+timing+score(item.sentence,transcript)+' — '+(transcript || 'No speech detected')
+    for (const render of tests) render()
+  }
+  row.result({})
+  reference.oninput = ()=>{
+    saveRef.disabled = reference.value===item.sentence
+    saveRef.textContent = 'Save reference'
+  }
+  saveRef.onclick = async ()=>{
+    const sentence = reference.value.trim()
+    saveRef.disabled = reference.disabled = true
+    try {
+      await patch(item.id,{sentence})
+      item.sentence = reference.value = sentence
+      saveRef.textContent = 'Saved'
+      row.result({})
+    } catch {
+      saveRef.textContent = 'Retry save'
+      saveRef.disabled = false
+    } finally { reference.disabled = false }
+  }
+  find('.lab').hidden = !apple
+  trim.onchange = ()=>find('.settings').hidden = !trim.checked
+  let controller
+  const previews = []
+  row.cleanup = ()=>{
+    controller?.abort()
+    if (!config.local) URL.revokeObjectURL(url)
+    for (const url of previews) URL.revokeObjectURL(url)
+    for (const el of row.querySelectorAll('audio')) el.pause()
+  }
+  run.onclick = async ()=>{
+    if (controller) return controller.abort()
+    if (trim.checked && ![gateInput,pauseInput].every(i=>i.value && i.reportValidity())) return
+    controller = new AbortController()
+    const {signal} = controller
+    const mode = find('select').value
+    const threshold = trim.checked ? gateInput.valueAsNumber : null
+    const pauseMs = pauseInput.valueAsNumber
+    const panel = document.createElement('section')
+    const label = document.createElement('b')
+    label.textContent = find('select').selectedOptions[0].textContent+
+      (threshold===null ? '' : ' · '+threshold+' dBFS / '+pauseMs+' ms')
+    const timeline = document.createElement('div')
+    timeline.className = 'timeline'
+    const summary = document.createElement('p')
+    summary.textContent = 'Processing…'
+    panel.append(label,summary,timeline)
+    find('.results').prepend(panel)
+    run.textContent = 'Stop comparison'
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw Error('Recording unavailable.')
+      const start = performance.now()
+      const result = await replay(await response.blob(),{mode,threshold,pauseMs,signal,
+        progress(time,text){
+          const line = document.createElement('p')
+          line.textContent = (mode==='live' ? ((performance.now()-start)/1000).toFixed(2)+' s' : time)+' — '+(text || '…')
+          timeline.append(line)
+          timeline.scrollTop = timeline.scrollHeight
+        }})
+      if (signal.aborted) { summary.textContent='Stopped'; return }
+      const render = ()=>{
+        const timing = result.firstMs==null ? '' : ' · first text '+(result.firstMs/1000).toFixed(2)+' s'
+        summary.textContent = result.duration+timing+(result.partial ? ' · last window only' : score(item.sentence,result.text))+
+          ' — '+(result.text || 'No speech detected')
+      }
+      tests.push(render)
+      render()
+      if (threshold!==null) {
+        const preview = document.createElement('audio')
+        preview.controls = true
+        preview.src = URL.createObjectURL(result.audio)
+        previews.push(preview.src)
+        preview.onplay = ()=>pauseOthers(preview)
+        panel.append(preview)
+      }
+    } catch (e) { summary.textContent = e.message }
+    finally { run.textContent='Run comparison'; controller=null }
+  }
+}

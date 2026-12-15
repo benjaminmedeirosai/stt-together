@@ -1,6 +1,7 @@
 // All durations are counts of 20 ms frames.
 export class Gate {
-  constructor(emit) {
+  constructor(emit, pauseMs=360) {
+    this.pauseFrames = Math.max(1,Math.round(pauseMs/20))
     this.emit = emit
     this.pre = []
     this.active = false
@@ -27,7 +28,7 @@ export class Gate {
     if (this.active) {
       if (!this.silence && (this.loud - 3) % 18 === 0) this.emit('word')
       this.emit(frame)
-      if (++this.frames >= 750 || this.silence >= 18) this.finish()
+      if (++this.frames >= 750 || this.silence >= this.pauseFrames) this.finish()
     } else {
       this.pre.push(frame)
       if (this.pre.length > 7) this.pre.shift()

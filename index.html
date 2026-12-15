@@ -11,7 +11,7 @@
 </header>
 <main>
   <div class="heading"><h1>Live captions</h1><span class="badge" id="mode">Simulated text</span>
-    <button id="examples" hidden>+ Record example</button></div>
+    <button id="examples" hidden>Record & review</button></div>
   <p id="network" role="status"></p>
   <p id="notice" role="status"></p>
   <div class="layout">
@@ -34,15 +34,16 @@
       <h2>Your microphone</h2>
       <label for="name">Display name</label>
       <input id="name" maxlength="30" autocomplete="given-name" placeholder="Your name">
+      <p class="retention">Speech clips save automatically on the transcription device. Let everyone know before recording.</p>
       <button id="mic" disabled aria-describedby="micHelp">Turn on microphone</button>
       <p id="micHelp" hidden>Microphone access requires an HTTPS link. You can still read captions here.</p>
       <div id="roomInput"></div>
       <div class="row"><label for="threshold">Noise gate</label><output id="db"></output></div>
       <div id="meter"><div></div></div>
       <input id="threshold" type="range" min="-70" max="-10" value="-38">
-      <p>Only sound above the gate opens a clip. The selected transcription device keeps clips in memory until cleared or closed.</p>
+      <p>Only sound above the gate opens a clip.</p>
       <div id="files" hidden>
-        <div class="row"><h2 id="clips">Clips (0)</h2><button id="clear" disabled>Clear</button></div>
+        <div class="row"><h2 id="clips">Clips (0)</h2><button id="clear" disabled>Clear links</button></div>
         <div id="downloads">Recorded WAV files will appear here.</div>
       </div>
     </aside>
@@ -77,18 +78,42 @@
 </dialog>
 <dialog id="dialog" aria-labelledby="title">
   <div class="row"><h2 id="title">Record an example</h2><button id="dismiss" aria-label="Close">×</button></div>
-  <p>Room microphone off. Record up to 60 seconds, including pauses. Only saved takes go into the project’s assets folder.</p>
-  <label for="sentence">Reference sentence</label>
+  <p id="recordNotice">Room microphone off. Each take saves automatically on this Mac, including pauses. Stop at any time or record up to 60 seconds.</p>
+  <div id="recordPanel">
+  <label for="sentence">Reference sentence (optional)</label>
   <textarea id="sentence" rows="3" maxlength="500" placeholder="What will you say?"></textarea>
   <div id="exampleInput"></div>
   <button id="record">Start recording</button>
   <audio id="playback" controls hidden></audio>
   <p id="comparison" role="status"></p>
-  <button id="save" disabled>Save WAV + text</button>
+  <button id="save" hidden>Retry save</button>
+  </div>
   <p id="saved" role="status"></p>
   <h3 id="libraryTitle">Saved examples</h3>
   <div id="library"></div>
 </dialog>
+<template id="review">
+  <p class="actual"></p>
+  <textarea rows="2" maxlength="5000" aria-label="Human reference" placeholder="Type what was actually said"></textarea>
+  <div class="row"><button class="reference" disabled>Save reference</button><a download>Download WAV</a></div>
+  <details class="lab">
+    <summary>Replay &amp; compare</summary>
+    <select aria-label="Replay method">
+      <option value="live">Stream at speaking speed</option>
+      <option value="full">Full recording</option>
+      <option value="prefix">Growing sentence · every second</option>
+      <option value="window">Last 3 seconds · every second</option>
+      <option value="chunks">Independent 1-second chunks</option>
+    </select>
+    <label><input type="checkbox"> Trim quiet pauses on a copy</label>
+    <div class="row settings" hidden>
+      <label>Gate (dBFS)<input type="number" min="-90" max="-1" value="-38"></label>
+      <label>Pause (ms)<input type="number" min="60" max="3000" step="20" value="360"></label>
+    </div>
+    <button class="run">Run comparison</button>
+    <div class="results"></div>
+  </details>
+</template>
 <template id="monitor">
   <div class="levels">
     <div class="row"><span>Peak · 3 s</span><output>— dBFS</output></div>

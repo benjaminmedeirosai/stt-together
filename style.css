@@ -100,3 +100,18 @@ textarea{padding:12px;border:1px solid #ccd6ce;border-radius:10px;resize:vertica
 #library p{margin:0;color:inherit;overflow-wrap:anywhere}
 #library button{width:auto;margin:0;padding:5px 10px;color:#a63c28;font-size:14px}
 #library .row{margin-bottom:6px;color:#61736e;font-size:13px}
+#feed .partial span::after{content:"";display:inline-block;width:.11em;height:.78em;margin-left:.15em;background:#9ae5bb}
+#library .reference,#library .run{color:#175a49;border-color:#8ab5a9}
+#library .run{margin-top:12px;background:#175a49;color:white;width:100%;padding:10px}
+#library audio{height:42px;margin:6px 0}
+#library textarea{font-size:15px;margin:9px 0}
+#library .actual{color:#225e50;font-size:14px}
+.lab{margin:16px 0 4px;font-size:14px}
+.lab summary{font-weight:600;cursor:pointer}
+.lab select{width:100%;padding:9px;font:inherit;border:1px solid #ccd6ce;background:white;border-radius:8px;color:inherit;margin:12px 0}
+.lab input[type=checkbox]{width:auto;margin:0;accent-color:#175a49}
+.lab .settings{margin-top:12px}
+.results section{padding:12px;background:#eef5ef;border-radius:10px;margin-top:12px}
+.timeline{max-height:175px;overflow:auto}
+#library .timeline p{font-size:13px;color:#556961;border-top:1px solid #ccd6ce;padding-top:4px;margin-top:4px}
+.retention{font-size:13px;margin:10px 0 0}
