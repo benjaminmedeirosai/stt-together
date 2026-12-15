@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Together · Live captions</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<header>
+  <strong><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#164b41"/><path d="M8 16v4m5-9v14m5-19v24m5-18v12m5-8v4" stroke="#aff4c9" stroke-width="2.8" stroke-linecap="round"/></svg>Together</strong>
+  <div><span id="status">Starting…</span> <button id="invite">Room &amp; invite</button></div>
+</header>
+<main>
+  <div class="heading"><h1>Live captions</h1><span class="badge" id="mode">Simulated text</span>
+    <button id="examples" hidden>+ Record example</button></div>
+  <p id="network" role="status"></p>
+  <p id="notice" role="status"></p>
+  <div class="layout">
+    <section id="screen">
+      <div class="toolbar"><span id="count">1 connected</span>
+        <button id="smaller" aria-label="Decrease text size">A−</button>
+        <button id="larger" aria-label="Increase text size">A+</button>
+        <button id="expand">⛶ &nbsp; Full screen</button>
+      </div>
+      <div id="feed" aria-live="polite"></div>
+      <div id="empty">
+        <div id="wave" aria-hidden="true"></div>
+        <h2>Ready when you are</h2>
+        <p>Turn on a microphone or try a sample.<br>Speech will appear as numbered words.</p>
+        <button id="sample">▷ &nbsp; Try a sample</button>
+      </div>
+      <button id="latest" hidden>↓ Latest</button>
+    </section>
+    <aside>
+      <h2>Your microphone</h2>
+      <label for="name">Display name</label>
+      <input id="name" maxlength="30" autocomplete="given-name" placeholder="Your name">
+      <button id="mic" disabled aria-describedby="micHelp">Turn on microphone</button>
+      <p id="micHelp" hidden>Microphone access requires an HTTPS link. You can still read captions here.</p>
+      <div id="roomInput"></div>
+      <div class="row"><label for="threshold">Noise gate</label><output id="db"></output></div>
+      <div id="meter"><div></div></div>
+      <input id="threshold" type="range" min="-70" max="-10" value="-38">
+      <p>Only sound above the gate opens a clip. The selected transcription device keeps clips in memory until cleared or closed.</p>
+      <div id="files" hidden>
+        <div class="row"><h2 id="clips">Clips (0)</h2><button id="clear" disabled>Clear</button></div>
+        <div id="downloads">Recorded WAV files will appear here.</div>
+      </div>
+    </aside>
+  </div>
+  <footer id="hint"></footer>
+</main>
+<dialog id="roomDialog" aria-labelledby="roomTitle">
+  <div class="row"><h2 id="roomTitle">Room &amp; invite</h2><button id="closeRoom" aria-label="Close">×</button></div>
+  <div id="sharing">
+    <p>Anyone with this link can join, send audio and read captions.</p>
+    <div id="qr"></div>
+    <label for="link">Room link</label>
+    <input id="link" readonly>
+    <button id="copy">Copy invite link</button>
+    <div id="siteSettings" hidden>
+      <label for="site">Published client URL</label>
+      <input id="site" type="url" placeholder="https://username.github.io/stt-together/">
+      <p id="siteHint"></p>
+    </div>
+  </div>
+  <div id="providers" hidden>
+    <label for="provider">Transcription device</label>
+    <select id="provider"></select>
+    <p>Choose a trusted Mac to receive room audio. Changing devices ends the current clips.</p>
+  </div>
+  <form id="joinForm">
+    <label for="joinLink">Join another room on this device</label>
+    <input id="joinLink" required placeholder="Paste the invite link">
+    <p id="joinHint">Joining leaves this room and clears unsaved clips.</p>
+    <button>Join room</button>
+  </form>
+</dialog>
+<dialog id="dialog" aria-labelledby="title">
+  <div class="row"><h2 id="title">Record an example</h2><button id="dismiss" aria-label="Close">×</button></div>
+  <p>Room microphone off. Record up to 60 seconds, including pauses. Only saved takes go into the project’s assets folder.</p>
+  <label for="sentence">Reference sentence</label>
+  <textarea id="sentence" rows="3" maxlength="500" placeholder="What will you say?"></textarea>
+  <div id="exampleInput"></div>
+  <button id="record">Start recording</button>
+  <audio id="playback" controls hidden></audio>
+  <p id="comparison" role="status"></p>
+  <button id="save" disabled>Save WAV + text</button>
+  <p id="saved" role="status"></p>
+  <h3 id="libraryTitle">Saved examples</h3>
+  <div id="library"></div>
+</dialog>
+<template id="monitor">
+  <div class="levels">
+    <div class="row"><span>Peak · 3 s</span><output>— dBFS</output></div>
+    <div class="bars" aria-hidden="true"></div>
+  </div>
+  <details class="processing">
+    <summary>Microphone processing</summary>
+    <label><input type="checkbox" name="noiseSuppression">Noise suppression<small></small></label>
+    <label><input type="checkbox" name="autoGainControl">Automatic gain<small></small></label>
+    <label><input type="checkbox" name="echoCancellation">Echo cancellation<small></small></label>
+    <p>Shared by room and example recordings. Change before recording.</p>
+  </details>
+</template>
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
+<script type="module" src="app.js"></script>
+</html>
