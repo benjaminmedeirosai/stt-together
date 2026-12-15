@@ -56,14 +56,22 @@ export function wav(frames) {
   return new Blob([header,...frames], {type:'audio/wav'})
 }
 
-// Each bar holds the largest input sample across five 20 ms frames.
+// 75 × 40 ms = 3 seconds. Each peak covers two full-rate 20 ms frames.
+export function peakStyle(peak) {
+  const db = 20 * Math.log10(peak)
+  return {
+    height: Math.max(0,Math.min(100,100*(db+60)/60)),
+    color: db >= -3 ? 'limit' : db >= -12 ? 'hot' : db > -60 ? 'signal' : ''
+  }
+}
 export class PeakHistory {
-  bars = Array(30).fill(0)
+  bars = Array(75).fill(0)
+  get recent() { return Math.max(...this.bars.slice(-25)) }
   frames = 0
   peak = 0
   push(value) {
     this.peak = Math.max(this.peak, value)
-    if (++this.frames < 5) return false
+    if (++this.frames < 2) return false
     this.flush()
     return true
   }

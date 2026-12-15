@@ -1,6 +1,6 @@
 import {LiveSpeech,postAudio,replay,score,localClips} from './speech.js'
 import {createRoom,validRoom} from './room.js'
-import {Gate, wav, PeakHistory} from './gate.js'
+import {Gate, wav, PeakHistory, peakStyle} from './gate.js'
 
 const $ = id => document.getElementById(id)
 const host = !location.hash
@@ -245,18 +245,17 @@ function monitor(root) {
     exampleMeter.refresh(false)
   }
   refresh(false)
-  // A full-scale sample indicates possible clipping, not proof of distortion.
-  const color = peak => peak >= 0.9999 ? 'limit' : peak >= 10**(-3/20) ? 'hot' : peak ? 'signal' : ''
   function draw() {
     levels.bars.forEach((peak,i) => {
       const bar = bars.children[i]
-      bar.className = color(peak)
-      bar.style.height = 100 * Math.sqrt(Math.min(1,peak))+'%'
+      const {height,color} = peakStyle(peak)
+      bar.className = color
+      bar.style.height = height+'%'
     })
-    const peak = Math.max(...levels.bars)
-    output.className = color(peak)
+    const peak = levels.recent
+    output.className = peakStyle(peak).color
     const label = peak ? (20*Math.log10(peak)).toFixed(1)+' dBFS' : '— dBFS'
-    output.textContent = output.className === 'limit' ? 'Clip risk · 0 dBFS' : label
+    output.textContent = peak >= 0.9999 ? 'Clip risk · '+label : label
   }
   return {
     refresh,
