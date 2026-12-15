@@ -11,6 +11,7 @@ export class LiveSpeech {
   path = 'stream/'+crypto.randomUUID()
   offset = 0
   pending = []
+  requests = []
   chain = Promise.resolve()
   started = performance.now()
   firstMs = null
@@ -25,7 +26,11 @@ export class LiveSpeech {
     this.pending = []
     this.chain = this.chain.then(async()=>{
       if (this.failed) return
-      const {text} = await postAudio(this.path,block,{'X-Offset':String(this.offset),'X-Final':final?'1':'0'})
+      const sentMs = performance.now()-this.started
+      const {text,trace} = await postAudio(this.path,block,{'X-Offset':String(this.offset),'X-Final':final?'1':'0'})
+      this.requests.push({sentMs:Math.round(sentMs),roundTripMs:Math.round(performance.now()-this.started-sentMs),
+        startMs:this.offset/32,endMs:(this.offset+block.size)/32,final})
+      if (trace) this.trace = trace
       this.offset += block.size
       if (text && this.firstMs===null) this.firstMs = Math.round(performance.now()-this.started)
       if (!final && text && this.text!==text) this.show(text)
@@ -38,8 +43,11 @@ export class LiveSpeech {
     if (this.failed) {
       const result = await postAudio('transcribe',blob)
       this.text = result.text
+      this.processMs = result.processMs
     }
-    return {transcript:this.text,firstMs:this.firstMs,fallback:!!this.failed}
+    return {transcript:this.text,firstMs:this.firstMs,fallback:!!this.failed,
+      finalMs:Math.round(performance.now()-this.started),processMs:this.processMs,
+      trace:{...this.trace,requests:this.requests}}
   }
 }
 
@@ -100,7 +108,7 @@ export async function replay(blob, {mode,threshold,pauseMs,progress,signal}) {
       const start = mode==='window' ? Math.max(0,end-150) : mode==='chunks' ? i : 0
       const result = await postAudio('transcribe',wav(frames.slice(start,end)))
       text = mode==='chunks' ? (text+' '+result.text).trim() : result.text
-      if (mode!=='full') progress((start/50).toFixed(1)+'–'+(end/50).toFixed(1)+' s',result.text)
+      progress((start/50).toFixed(1)+'–'+(end/50).toFixed(1)+' s · Mac '+result.processMs+' ms',result.text)
     }
   }
   return {text,duration,firstMs,audio,partial:mode==='window' && frames.length>150}

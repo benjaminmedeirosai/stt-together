@@ -1,6 +1,7 @@
+import {groupClips,analysis} from './history.js'
 import {LiveSpeech,postAudio,replay,score,localClips} from './speech.js'
 import {createRoom,validRoom} from './room.js'
-import {Gate, wav, PeakHistory, peakStyle} from './gate.js'
+import {Gate, wav, PeakHistory, peakStyle, levelHeight} from './gate.js'
 
 const $ = id => document.getElementById(id)
 const host = !location.hash
@@ -17,11 +18,14 @@ function setMode(enabled) {
     : 'Turn on a microphone or try a sample. Speech will appear as numbered words.'
 }
 setMode(apple)
-if (!config.local) {
-  $('examples').textContent = 'Recordings'
-  $('title').textContent = 'Recordings'
-  $('recordPanel').hidden = true
-  $('recordNotice').textContent = 'Only clips processed here are stored in this browser. When using Apple Speech, review recordings on the Mac.'
+$('examples').hidden = !config.local
+let conversation, page='live', selectedGroup, listVersion=0
+const saving = new Set()
+function saveTracked(...args) {
+  const operation = archive(...args)
+  saving.add(operation)
+  operation.then(()=>saving.delete(operation),()=>saving.delete(operation))
+  return operation
 }
 if (!isSecureContext) {
   $('micHelp').hidden = false
@@ -35,17 +39,19 @@ async function patch(id,data) {
 function hex(value) {
   return Array.from(new TextEncoder().encode(value),x=>x.toString(16).padStart(2,'0')).join('')
 }
-async function archive(blob, speaker, reference, result) {
+async function archive(blob, speaker, reference, result, metadata) {
+  const info = {...metadata,speaker,durationMs:(blob.size-44)/32}
   if (!config.local) {
-    return localClips('save',{id:crypto.randomUUID(),time:Date.now()/1000,blob,
-      sentence:reference,info:{speaker}})
+    return localClips('save',{id:crypto.randomUUID(),time:info.startedAt/1000,blob,
+      sentence:reference,info})
   }
   // Save the audio even when the analyzer fails.
-  const item = await postAudio('examples',blob,{'X-Speaker':hex(speaker),'X-Sentence':hex(reference)})
+  const item = await postAudio('examples',blob,{'X-Recording':hex(JSON.stringify(metadata)),'X-Speaker':hex(speaker),'X-Sentence':hex(reference)})
   if (result) {
     result.then(async data=>{
       await patch(item.id,data)
-      if ($('dialog').open) updateResult(item.id,data)
+      if (page!=='live') updateResult(item.id,{...data,chunks:data.trace?.chunks?.length,
+        revisions:data.trace?.revisions?.length,finishMs:data.trace?.finishMs})
     }).catch(()=>{ $('notice').textContent='Audio saved. Live transcript unavailable for this clip.' })
   }
   return item
@@ -56,7 +62,7 @@ function complete(turn) {
   if (turn.sample) return
   const blob = wav(turn.frames)
   const result = turn.live?.finish(blob)
-  archive(blob,turn.name,'',result).catch(()=>{
+  saveTracked(blob,turn.name,'',result,turn.metadata).catch(()=>{
     $('notice').textContent='Could not auto-save a clip. Download it from Clips before leaving.'
   })
   if (result) result.then(data=>turn.show(data.transcript || '[No speech detected]',false))
@@ -65,8 +71,56 @@ function complete(turn) {
 const active = new Map(), rows = new Map()
 const colors = ['#a6f2c3','#ffc59e','#9edcff','#e1bdff','#f4e090','#ffbcd7','#aff3ed','#d7d7ff']
 let clips = 0, ready = host
-const myName = () => $('name').value.trim() || (host ? 'Host' : 'Guest')
-$('name').value = host ? 'Host' : ''
+let displayName = host ? 'Host' : 'Guest '+crypto.randomUUID().slice(0,4)
+try { displayName = localStorage.getItem('together.name') || displayName } catch {}
+const myName = ()=>displayName
+$('myName').textContent = displayName
+let editingRoom = false
+function editProfile(isRoom) {
+  editingRoom=isRoom
+  $('editLabel').textContent=isRoom?'Room name':'Display name'
+  $('name').maxLength=isRoom?60:30
+  $('name').value=isRoom?$('roomName').textContent:displayName
+  $('editDialog').showModal()
+  $('name').select()
+}
+$('editRoom').hidden = !host
+$('editRoom').onclick=()=>editProfile(true)
+$('editName').onclick=()=>editProfile(false)
+$('cancelEdit').onclick=()=>$('editDialog').close()
+$('editForm').onsubmit=e=>{
+  e.preventDefault()
+  const value=$('name').value.trim()
+  if(!value) return
+  if(editingRoom) room.rename(value)
+  else {
+    displayName=value
+    $('myName').textContent=value
+    try { localStorage.setItem('together.name',value) } catch {}
+    room.identity(value,!!stream)
+  }
+  $('editDialog').close()
+}
+function rosterChanged({roomName,members,owner,id,chosen}) {
+  $('roomName').textContent=roomName
+  $('roomTitle').textContent=roomName
+  $('peopleLabel').textContent='In this room · '+members.length
+  $('people').replaceChildren(...members.map(m=>{
+    const person=document.createElement('li')
+    const dot=document.createElement('i')
+    dot.style.background=colors[m.color]
+    const label=document.createElement('span')
+    label.textContent=(m.name||'Guest')+(m.id===id?' (you)':'')
+    const role=document.createElement('small')
+    role.textContent=[m.id===owner?'Host':'',m.id===chosen&&m.apple?'Apple Speech':''].filter(Boolean).join(' · ')
+    if(role.textContent) label.append(role)
+    const mic=document.createElement('small')
+    mic.textContent=m.mic?'Mic on':'Mic off'
+    mic.classList.toggle('listening',!!m.mic)
+    person.append(dot,label,mic)
+    return person
+  }))
+}
 $('files').hidden = !host
 $('status').textContent = host ? 'Hosting' : 'Joining…'
 $('hint').textContent = host ? 'Open the invite link in another tab for a display without a microphone. Closing this host tab ends the room.' : 'You can follow captions without enabling your microphone.'
@@ -148,6 +202,7 @@ document.onfullscreenchange = () => expand(!!document.fullscreenElement)
 document.onkeydown = e => { if (e.key === 'Escape') expand(false) }
 
 function render(msg) {
+  if (msg.conversation && msg.conversation!==conversation?.id) return
   const follow = atBottom()
   $('empty').hidden = true
   let row = rows.get(msg.id)
@@ -195,7 +250,8 @@ function receive(id, data, color) {
     const name = data.slice(data.indexOf(':')+1).slice(0,30) || 'Guest'
     if (turn) complete(turn)
     const next = {id:crypto.randomUUID(),name,color,frames:[],words:[],sample:data.startsWith('sample:')}
-    next.show = (text,partial=true)=>publish({id:next.id,name,color,text,partial})
+    next.metadata = {startedAt:Date.now(),conversation:{...conversation,roomName:$('roomName').textContent}}
+    next.show = (text,partial=true)=>publish({id:next.id,name,color,text,partial,conversation:next.metadata.conversation?.id})
     if (apple && !next.sample) {
       next.live = new LiveSpeech(next.show)
       next.show('Listening…')
@@ -205,7 +261,7 @@ function receive(id, data, color) {
     if (data === 'word' && turn.words.length < 250) {
       if (turn.live) return
       turn.words.push('word '+(turn.words.length+1))
-      publish({id:turn.id,name:turn.name,color:turn.color,text:turn.words.join(' ')})
+      turn.show(turn.words.join(' '),false)
     } else if (data === 'end') {
       complete(turn)
       active.delete(id)
@@ -272,7 +328,16 @@ function openMic() {
 }
 
 let stream, context, node, gate
-$('threshold').oninput = () => $('db').textContent = $('threshold').value+' dBFS'
+const graph=$('roomInput').querySelector('.graph')
+const rmsLine=graph.querySelector('.rmsLine')
+graph.insertAdjacentHTML('beforeend','<input type="range" id="threshold" aria-label="Noise gate" min="-70" max="0" value="-38">')
+$('roomInput').querySelector('.levels').insertAdjacentHTML('beforeend','<div class="gateLegend"><span>RMS</span><label for="threshold">Gate <output id="db"></output></label></div>')
+$('threshold').oninput = () => {
+  const db=$('threshold').valueAsNumber
+  $('db').textContent=db+' dBFS'
+  $('threshold').setAttribute('aria-valuetext',db+' dBFS')
+  graph.style.setProperty('--gate',levelHeight(db)+'%')
+}
 $('threshold').oninput()
 function stop() {
   roomMeter.stop()
@@ -283,12 +348,14 @@ function stop() {
   stream = context = node = gate = null
   $('mic').textContent = 'Turn on microphone'
   $('mic').classList.remove('on')
-  $('meter').firstElementChild.style.width = 0
+  rmsLine.hidden=true
+  room?.identity(displayName,false)
 }
 function processFrame(frame, peak) {
   roomMeter.push(peak)
   const db = gate.push(frame, Number($('threshold').value))
-  $('meter').firstElementChild.style.width = Math.max(0,Math.min(100,(db+70)/60*100))+'%'
+  rmsLine.hidden=false
+  rmsLine.style.bottom=levelHeight(db)+'%'
 }
 $('mic').onclick = async () => {
   if (stream) return stop()
@@ -304,7 +371,7 @@ $('mic').onclick = async () => {
     await context.resume()
     await context.audioWorklet.addModule('capture.js')
     stream = await openMic()
-    if (!ready) return stop()
+    if (!ready || page!=='live') return stop()
     roomMeter.live(stream.getAudioTracks()[0])
     stream.getAudioTracks()[0].onended = stop
     gate = new Gate(send)
@@ -313,6 +380,7 @@ $('mic').onclick = async () => {
     context.createMediaStreamSource(stream).connect(node).connect(context.destination)
     $('mic').textContent = 'Mute microphone'
     $('mic').classList.add('on')
+    room.identity(displayName,true)
   } catch (e) {
     stop()
     $('notice').textContent = 'Could not start microphone. '+e.message
@@ -351,13 +419,22 @@ function state(info) {
 function providers(members,chosen) {
   $('providers').hidden = members.length < 2
   $('provider').replaceChildren(...members.map(m=>new Option(
-    (m.apple ? 'Apple Speech' : 'Simulated')+' · '+(m===members[0] ? 'This device' : 'Mac '+m.id.slice(0,6)),m.id)))
+    (m.apple ? 'Apple Speech' : 'Simulated')+' · '+(m===members[0] ? 'This device' : m.name+' · '+m.id.slice(0,4)),m.id)))
   $('provider').value = chosen
 }
 let room
 try {
   room = createRoom({invite:location.hash.slice(1),apple,audio:receive,caption:render,
-    state,providers,network:message=>$('network').textContent=message,
+    state,providers,profile:displayName,rosterChanged,network:message=>$('network').textContent=message,
+    onConversation(next){
+      conversation = next
+      $('conversationName').textContent = next.name+' · Room '+next.roomId.slice(0,6)
+      rows.clear()
+      feed.replaceChildren()
+      $('empty').hidden = false
+      $('latest').hidden = true
+      $('clear').click()
+    },
     beforeSwitch(){
       gate?.finish()
       for (const [id,turn] of active) {
@@ -365,6 +442,18 @@ try {
         active.delete(id)
       }
     }})
+  $('newConversation').hidden = !host
+  $('newConversation').onclick = ()=>{
+    $('newName').value=''
+    $('newName').placeholder='Conversation '+(conversation.number+1)
+    $('newDialog').showModal()
+  }
+  $('cancelNew').onclick=()=>$('newDialog').close()
+  $('newForm').onsubmit=e=>{
+    e.preventDefault()
+    room.startConversation($('newName').value)
+    $('newDialog').close()
+  }
   $('provider').onchange = () => room.select($('provider').value)
   $('site').oninput = () => showInvite(room.room)
   showInvite(room.room)
@@ -390,24 +479,35 @@ function resetTake() {
   $('comparison').textContent = $('saved').textContent = ''
   $('save').disabled = true
 }
-$('examples').onclick = () => {
-  if (gate && !stream) return
-  stop()
-  $('dialog').showModal()
-  $('dialog').scrollTop=0
-  listExamples()
-}
-$('dismiss').onclick = () => $('dialog').close()
-$('dialog').onclose = () => {
-  finishTake(true)
+function showPage(next) {
+  if (page===next) return
+  if (capture) finishTake(true)
+  if (next!=='live' && stream) stop()
   pauseOthers()
   cancelReplays()
-  resetTake()
+  page=next
+  listVersion++
+  selectedGroup=null
+  $('livePage').hidden = page!=='live'
+  $('dialog').hidden = page==='live'
+  $('studio').hidden = page!=='testing'
+  $('groups').hidden = page!=='history'
+  $('title').textContent = page==='history'?'History':'Testing'
+  for(const [id,key] of [['liveTab','live'],['historyTab','history'],['examples','testing']]) {
+    $(id).setAttribute('aria-current',page===key?'page':'false')
+  }
+  if(page!=='live') listExamples()
+  else $('latest').click()
+  window.scrollTo(0,0)
 }
+$('liveTab').onclick=()=>showPage('live')
+$('historyTab').onclick=()=>showPage('history')
+$('examples').onclick=()=>showPage('testing')
+$('refreshLibrary').onclick=()=>listExamples()
 function finishTake(keep) {
   if (!capture) return
   exampleMeter.stop()
-  const {ctx,source,worklet,frames,live} = capture
+  const {ctx,source,worklet,frames,live,sessionStart} = capture
   capture = null
   if (worklet) worklet.port.onmessage = null
   source?.getTracks().forEach(track => track.stop())
@@ -425,13 +525,13 @@ function finishTake(keep) {
   result?.then(data=>{
     if (generation===current) $('comparison').textContent='Apple Speech — '+(data.transcript || 'No speech detected')
   }).catch(()=>{ if (generation===current) $('comparison').textContent='Apple Speech unavailable.' })
-  saveTake(result)
+  saveTake(result,sessionStart)
 }
-async function saveTake(result) {
+async function saveTake(result,sessionStart=Date.now()) {
   const current = generation
   $('record').disabled = $('sentence').disabled = $('save').disabled = true
   try {
-    await archive(take,'',$('sentence').value.trim(),result)
+    await saveTracked(take,'',$('sentence').value.trim(),result,{startedAt:sessionStart})
     if (current!==generation) return
     resetTake()
     $('sentence').value = ''
@@ -441,7 +541,7 @@ async function saveTake(result) {
     exampleMeter.stop()
     $('saved').textContent = 'Saved. Review your take below.'
     $('save').hidden = true
-    await listExamples()
+    if (page==='testing') await listExamples()
   } catch {
     $('save').hidden = false
     $('saved').textContent = 'Save failed. Retry before closing.'
@@ -465,6 +565,7 @@ $('record').onclick = async () => {
     const source = await openMic()
     if (capture !== session) return source.getTracks().forEach(track=>track.stop())
     session.source = source
+    session.sessionStart=Date.now()
     const current = generation
     if (apple) session.live = new LiveSpeech(text=>{
       if (current===generation) $('comparison').textContent='Apple Speech — '+text
@@ -490,15 +591,39 @@ $('record').onclick = async () => {
   }
 }
 async function listExamples() {
+  const version=++listVersion
   const library = $('library')
   try {
+    await Promise.allSettled([...saving])
     const items = config.local ? (await fetch('examples').then(r=>r.json())).items
       : (await localClips('list')).sort((a,b)=>b.time-a.time)
-    $('libraryTitle').textContent = 'Saved recordings ('+items.length+')'
-    cancelReplays()
-    library.replaceChildren()
-    if (!items.length) library.textContent = 'No saved examples yet.'
-    for (const item of items) {
+    if (version!==listVersion) return
+    const groups=groupClips(items)
+    const show = group=>{
+      cancelReplays()
+      library.replaceChildren()
+      selectedGroup=group?.key
+      for(const button of $('groupList').children) button.setAttribute('aria-pressed',button.dataset.key===selectedGroup)
+      $('libraryTitle').textContent = group?.name || (page==='history'?'No recordings yet':'Saved examples')
+      const list=group?.items || []
+      const duration=list.reduce((n,i)=>n+(i.info.durationMs||0),0)/1000
+      $('summary').textContent=list.length ? list.length+' clip'+(list.length===1?'':'s')+' · '+duration.toFixed(1)+' s of audio' : 'New recordings will appear here.'
+      for(const item of list) showClip(item)
+    }
+    $('groupList').replaceChildren()
+    for(const group of groups) {
+      const button=document.createElement('button')
+      button.dataset.key=group.key
+      const title=document.createElement('b')
+      title.textContent=group.name
+      const sub=document.createElement('span')
+      sub.textContent=(group.room?(group.roomName||'Room')+' · '+group.room+' · ':'')+new Date(group.date).toLocaleString()
+      button.append(title,sub)
+      button.onclick=()=>show(group)
+      $('groupList').append(button)
+    }
+    show(page==='testing'?groups.find(g=>g.key==='examples'):groups.find(g=>g.key===selectedGroup)||groups[0])
+    function showClip(item) {
       const row = document.createElement('article')
       const top = document.createElement('div')
       top.className = 'row'
@@ -520,15 +645,16 @@ async function listExamples() {
             const res = await fetch(url,{method:'DELETE',headers:{'X-Together':'audio'}})
             if (!res.ok) throw Error()
           } else await localClips('delete',item)
-          row.cleanup()
-          row.remove()
-          $('libraryTitle').textContent = 'Saved recordings ('+library.childElementCount+')'
+          await listExamples()
         } catch {
           remove.disabled = false
           $('saved').textContent = 'Could not delete this example.'
         }
       }
-      top.append((item.info.speaker || 'Example')+' · '+new Date(item.time*1000).toLocaleString(),remove)
+      const when = new Date(item.time*1000)
+      const clipTime = (item.info.startedAt ? '' : 'Saved ')+when.toLocaleString()
+      const duration = item.info.durationMs ? ' · '+(item.info.durationMs/1000).toFixed(2)+' s' : ''
+      top.append((item.info.speaker || 'Example')+' · '+clipTime+duration,remove)
       row.append(top,audio)
       review(row,item,url)
       library.append(row)
@@ -561,6 +687,13 @@ function review(row,item,url) {
   reference.value = item.sentence
   row.result = data=>{
     Object.assign(item.info,data)
+    const detail=analysis(item.info,url,pauseOthers)
+    const old=find('.analysis')
+    if(old) {
+      old.dispose?.()
+      detail.open=old.open
+      old.replaceWith(detail)
+    } else find('.actual').after(detail)
     const {transcript,firstMs} = item.info
     const timing = firstMs==null ? '' : ' · first text '+(firstMs/1000).toFixed(2)+' s'
     find('.actual').textContent = transcript===undefined ? '' :
@@ -591,6 +724,7 @@ function review(row,item,url) {
   const previews = []
   row.cleanup = ()=>{
     controller?.abort()
+    find('.analysis')?.dispose?.()
     if (!config.local) URL.revokeObjectURL(url)
     for (const url of previews) URL.revokeObjectURL(url)
     for (const el of row.querySelectorAll('audio')) el.pause()

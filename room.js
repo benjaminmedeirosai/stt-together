@@ -4,7 +4,7 @@ const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   n => n.toString(16).padStart(2,'0')).join('')
 export const validRoom = id => /^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(id)
 
-export function createRoom({invite, apple, audio, caption, state, network, providers, beforeSwitch}) {
+export function createRoom({invite, apple, audio, caption, state, network, providers, beforeSwitch, onConversation, profile, rosterChanged}) {
   const host = !invite
   const id = random()
   const room = host ? id+'.'+random() : invite
@@ -14,8 +14,31 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
   const guests = new Map()
   const sources = new Map()
   let control, direct, chosen = owner, started = false, ended = false
-  let members = [{id,apple,color:0}]
+  let members = [{id,apple,color:0,name:profile,mic:false}]
+  let roomName = 'Together room'
+  function identity(name,mic) {
+    const member=members.find(m=>m.id===id)
+    if (!member || (member.name===name && member.mic===mic)) return
+    if (host) {
+      Object.assign(member,{name,mic})
+      announce()
+    } else if (control?.open) control.send({profile:{name,mic}})
+  }
+  function rename(name) {
+    if (!host) return
+    roomName=name
+    announce()
+  }
   let nextColor = 0
+  // History never stores the signaling ID or invite secret.
+  const roomId = random()
+  let conversation = null
+  function startConversation(name) {
+    if (!host) return
+    const number = (conversation?.number || 0)+1
+    announce(chosen,{roomId,id:random(),number,name:name?.trim().slice(0,80) || 'Conversation '+number,
+      startedAt:Date.now()})
+  }
   const options = label => ({label,reliable:true,serialization:'binary'})
   const connected = () => host || !!control?.open
   const receiver = () => host ? guests.get(chosen) : chosen === owner ? control : direct
@@ -60,6 +83,11 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
 
   function update(roster) {
     const changed = chosen !== roster.chosen
+    if (roster.conversation && roster.conversation.id !== conversation?.id) {
+      if (conversation) beforeSwitch()
+      conversation = roster.conversation
+      onConversation(conversation)
+    }
     if (changed) {
       beforeSwitch()
       chosen = roster.chosen
@@ -68,6 +96,8 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
       old?.close()
     }
     members = roster.members
+    roomName = roster.roomName || roomName
+    rosterChanged({roomName,members,owner,id,chosen})
     for (const [from,ch] of sources) {
       if (chosen !== id || !members.some(m=>m.id===from)) ch.close()
     }
@@ -86,8 +116,8 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
     }
     refresh()
   }
-  function announce(next=chosen) {
-    const roster = {members,chosen:next}
+  function announce(next=chosen,current=conversation) {
+    const roster = {members,chosen:next,conversation:current,roomName}
     // Notify the receiving Mac before any member starts sending to it.
     guests.get(next)?.send({roster})
     for (const [key,ch] of guests) if (ch.open && key!==next) ch.send({roster})
@@ -119,10 +149,18 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
         accepted = true
         map.set(from,ch)
         if (host) {
-          members.push({id:from,apple:msg.apple===true,color:1+nextColor++%7})
+          members.push({id:from,apple:msg.apple===true,color:1+nextColor++%7,
+            name:String(msg.name || 'Guest').slice(0,30),mic:false})
           announce()
         } else ch.send({accepted:true})
         return
+      }
+      if (host && msg?.profile) {
+        const m=members.find(m=>m.id===from)
+        if (!m) return
+        m.name=String(msg.profile.name || 'Guest').slice(0,30)
+        m.mic=msg.profile.mic===true
+        return announce()
       }
       if (host && from===chosen && typeof msg?.caption?.text==='string') {
         distribute(msg.caption)
@@ -136,7 +174,7 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
     started = true
     if (host) return announce()
     control = peer.connect(owner,options('room'))
-    control.on('open',()=>control.send({secret,apple}))
+    control.on('open',()=>control.send({secret,apple,name:profile}))
     control.on('data',msg=>{
       if (msg?.roster) update(msg.roster)
       else if (msg?.caption) caption(msg.caption)
@@ -157,8 +195,8 @@ export function createRoom({invite, apple, audio, caption, state, network, provi
   peer.on('error',err=>{
     if (!ended) network('PeerJS connection issue ('+err.type+'). Check your connection and room link.')
   })
-  if (host) announce()
-  return {room,send,publish,select,close(){
+  if (host) startConversation()
+  return {room,send,publish,select,startConversation,identity,rename,close(){
     ended = true
     for (const ch of [control,direct,...guests.values(),...sources.values()]) {
       if (ch?.open) ch.send({leave:true})

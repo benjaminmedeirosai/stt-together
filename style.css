@@ -119,3 +119,89 @@ textarea{padding:12px;border:1px solid #ccd6ce;border-radius:10px;resize:vertica
 .timeline{max-height:175px;overflow:auto}
 #library .timeline p{font-size:13px;color:#556961;border-top:1px solid #ccd6ce;padding-top:4px;margin-top:4px}
 .retention{font-size:13px;margin:10px 0 0}
+
+/* Live room and recording workspace */
+header{flex-wrap:wrap}
+#status{margin-left:auto}
+nav{display:flex;align-items:center;gap:4px}
+nav button{border-color:transparent;background:transparent;padding:10px 12px}
+nav button[aria-current=page]{background:#d9ebdf;color:#134b3b}
+#invite{background:white;border-color:#ccd6ce;margin-left:6px}
+#examples{margin-left:0}
+#newConversation,#refreshLibrary{margin-left:auto}
+#conversationName{color:#44625a;margin:-14px 0 22px;overflow-wrap:anywhere}
+#newDialog button{width:auto}
+#startNew,#record{background:#175a49;color:white}
+.archiveLayout{display:grid;grid-template-columns:minmax(285px,33%) minmax(0,1fr);align-items:start;gap:22px;margin-bottom:50px}
+#sidebar,#records{min-width:0}
+#records{padding-top:6px}
+#libraryTitle{border:0;padding:0;margin:0;font-size:25px;overflow-wrap:anywhere}
+#summary{margin:6px 0 18px}
+#sidebar h2{margin-bottom:10px}
+#groupList{display:grid;gap:7px;max-height:64vh;overflow:auto}
+#groupList button{display:grid;text-align:left;gap:5px;overflow-wrap:anywhere}
+#groupList button span{font-size:12px;font-weight:400}
+#groupList button[aria-pressed=true]{background:#164b41;color:white}
+#library article{background:white;border:1px solid #dfe4dd;border-radius:18px;padding:20px;margin-bottom:16px;overflow-wrap:anywhere}
+#library .actual{font-size:16px;line-height:1.55;margin:6px 0 12px}
+#library .analysis{margin:14px 0;padding:12px;background:#f1f6f2;border-radius:10px;font-size:14px}
+#library summary{font-weight:600;cursor:pointer}
+#library .analysis p{font-size:13px;color:#47635a;margin:10px 0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0;color:#49665d;font-size:12px}
+.stats b{display:block;font-size:18px;color:#163f33;margin-top:4px;font-variant-numeric:tabular-nums}
+.scrollTable{overflow:auto;max-height:360px;background:white;border-radius:8px}
+.scrollTable table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums}
+.scrollTable th,.scrollTable td{text-align:left;padding:8px 10px;border-bottom:1px solid #e2ece7;white-space:nowrap}
+.scrollTable th{position:sticky;top:0;background:#dcebe2;z-index:1}
+.analysis>.scrollTable td:last-child{min-width:170px;white-space:normal}
+#library button.playPart{font-size:12px;color:#175a49;padding:5px;background:#edf7f1;border:0}
+.blocks{margin:16px 0 3px}
+.analysis h4{margin:16px 0 0}
+#record,#save{width:100%;margin-top:14px}
+@media(max-width:800px){
+  nav{width:100%;gap:2px;justify-content:space-between}
+  nav button{font-size:13px;padding:10px 6px}
+  #invite{margin:0}
+  #conversationName{margin:0 0 12px}
+  .archiveLayout{grid-template-columns:minmax(0,1fr);gap:14px}
+  #groupList{max-height:220px}
+  #library article{padding:12px}
+  .stats b{font-size:15px}
+  .scrollTable td,.scrollTable th{padding:7px}
+}
+#roomName{overflow-wrap:anywhere;max-width:100%}
+#roomTitle,#myName{overflow-wrap:anywhere}
+#editRoom,#editName{padding:6px 9px;font-size:13px;white-space:nowrap}
+#editDialog .row{margin-top:12px}
+#editDialog button{width:auto}
+#peopleLabel{font-size:16px;margin:16px 0 4px}
+#people{list-style:none;padding:0;margin:0}
+#people li{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;border-top:1px solid #e9eee8;padding:10px 0}
+#people i{width:12px;height:12px;border-radius:50%;border:1px solid #0002;flex-shrink:0}
+#people span{overflow-wrap:anywhere}
+#people small{display:block;color:#5f706b;font-weight:400}
+#people li>small{white-space:nowrap;margin-left:auto}
+#people .listening{color:#17664c;font-weight:600}
+.graph{position:relative;height:108px;margin-top:14px}
+.graph .bars{align-items:end;height:100%;margin:0;background:repeating-linear-gradient(0deg,#ffffff12 0 1px,transparent 1px 25%)}
+.graph .bars i{border-radius:3px 3px 0 0}
+#roomInput .graph,#roomInput .times{margin-right:27px}
+#roomInput .gateLine,.rmsLine{position:absolute;bottom:var(--gate);left:0;right:-14px;border-top:2px solid #ffcf66;pointer-events:none;z-index:2}
+.rmsLine{border-color:#90daff;right:0;border-top-style:dashed}
+#threshold{position:absolute;right:-34px;top:-8px;height:calc(100% + 16px);width:30px;writing-mode:vertical-lr;direction:rtl;accent-color:#ffcf66;margin:0;cursor:ns-resize;touch-action:none}
+.gateLegend{display:flex;align-items:center;justify-content:space-between;margin-top:8px;color:#90daff;font-size:12px}
+.gateLegend span:before{content:'';display:inline-block;width:14px;border-top:2px dashed currentColor;vertical-align:middle;margin-right:5px}
+.gateLegend label,.gateLegend output{display:inline;color:#ffcf66;font-size:12px}
+.gateLegend label:before{content:'';display:inline-block;width:14px;border-top:2px solid currentColor;vertical-align:middle;margin-right:5px}
+#livePage .processing{margin-bottom:8px}
+#livePage .retention{font-size:12px;margin-top:8px}
+#livePage aside{padding:20px}
+#livePage .heading{gap:10px}
+@media(max-width:800px){
+  #roomName{font-size:28px}
+  #newConversation{padding:9px;font-size:13px;margin-left:0}
+  #screen{height:42dvh;min-height:295px}
+  #livePage aside{padding:16px}
+}
+#files summary{cursor:pointer;font-size:14px;font-weight:600}
+#files{margin-top:10px;padding-top:12px}

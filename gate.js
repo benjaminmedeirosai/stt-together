@@ -57,11 +57,12 @@ export function wav(frames) {
 }
 
 // 75 × 40 ms = 3 seconds. Each peak covers two full-rate 20 ms frames.
+export const levelHeight = db => Math.max(0,Math.min(100,100*(db+70)/70))
 export function peakStyle(peak) {
   const db = 20 * Math.log10(peak)
   return {
-    height: Math.max(0,Math.min(100,100*(db+60)/60)),
-    color: db >= -3 ? 'limit' : db >= -12 ? 'hot' : db > -60 ? 'signal' : ''
+    height: levelHeight(db),
+    color: db >= -3 ? 'limit' : db >= -12 ? 'hot' : db > -70 ? 'signal' : ''
   }
 }
 export class PeakHistory {
