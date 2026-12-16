@@ -7,44 +7,64 @@
 <link rel="icon" href="data:,">
 <header>
   <strong><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#164b41"/><path d="M8 16v4m5-9v14m5-19v24m5-18v12m5-8v4" stroke="#aff4c9" stroke-width="2.8" stroke-linecap="round"/></svg>Together</strong>
-  <span id="status">Starting…</span>
+  <span id="status">Connecting…</span>
   <nav aria-label="Workspace">
     <button id="liveTab" aria-current="page">Live</button>
     <button id="historyTab">History</button>
-    <button id="examples">Testing</button>
     <button id="invite">Room &amp; invite</button>
   </nav>
 </header>
-<main id="livePage">
-  <div class="heading"><h1 id="roomName">Together room</h1><button id="editRoom" aria-label="Rename room" hidden>Rename</button><span class="badge" id="mode">Simulated text</span>
-    <button id="newConversation" hidden>+ New conversation</button></div>
-  <div id="conversationName"></div>
-  <p id="network" role="status"></p>
-  <p id="notice" role="status"></p>
+<main id="livePage" class="connecting">
+  <div class="heading"><h1 id="roomName"></h1>
+    <button id="editRoom" aria-label="Rename room" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg><span>Rename</span></button>
+    <button id="newConversation" aria-label="New conversation" hidden>+ New<span> conversation</span></button></div>
+  <div class="roomMeta">
+    <button id="editConversation" disabled title="Rename conversation"><span id="conversationName"></span>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg>
+    </button>
+    <span id="liveCode"></span><span class="badge" id="mode"></span>
+  </div>
   <div class="layout">
     <section id="screen">
-      <div class="toolbar"><span id="count">1 connected</span>
+      <div class="toolbar">
+        <button id="mic" disabled aria-describedby="micHelp retention">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>
+          <span>Turn on mic</span>
+        </button>
+        <span id="count">Connecting…</span>
+        <button id="showBackground" hidden aria-pressed="false" aria-label="Background chat" aria-describedby="retention" title="Show or hide background chat. Ungated audio and text still save in History.">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-9l-5 4zM7 10v2m5-5v8m5-6v4"/></svg>
+          <span>Background chat</span>
+        </button>
         <button id="smaller" aria-label="Decrease text size">A−</button>
         <button id="larger" aria-label="Increase text size">A+</button>
-        <button id="expand">⛶ &nbsp; Full screen</button>
+        <button id="expand" aria-label="Full screen">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><path d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/></svg>
+          <span>Full screen</span>
+        </button>
       </div>
+      <div id="gateAdvice" hidden>
+        <b id="gateQuote"></b>
+        <p id="gateReason"></p>
+        <button id="applyGate"></button>
+        <button id="closeAdvice">Dismiss</button>
+      </div>
+      <p id="notice" role="status"></p>
       <div id="feed" aria-live="polite"></div>
       <div id="empty">
         <div id="wave" aria-hidden="true"></div>
-        <h2>Ready when you are</h2>
-        <p>Turn on a microphone or try a sample.<br>Speech will appear as numbered words.</p>
-        <button id="sample">▷ &nbsp; Try a sample</button>
+        <h2>Waiting for speech</h2>
+        <p></p>
       </div>
       <button id="latest" hidden>↓ Latest</button>
     </section>
     <aside>
-      <div class="row self"><b id="myName"></b><button id="editName">Edit name</button></div>
-      <button id="mic" disabled aria-describedby="micHelp">Turn on microphone</button>
       <p id="micHelp" hidden>Microphone access requires an HTTPS link. You can still read captions here.</p>
       <div id="roomInput"></div>
-      <p class="retention">Speech clips save on the transcription device. Let everyone know before recording.</p>
-      <div class="row"><h2 id="peopleLabel">In this room</h2></div>
-      <ul id="people" aria-labelledby="peopleLabel"></ul>
+      <section class="peopleCard">
+        <h2 id="peopleLabel">In this room</h2>
+        <ul class="roster" id="people" aria-labelledby="peopleLabel"></ul>
+      </section>
       <details id="files" hidden>
         <summary id="clips">Clips (0)</summary>
         <div id="downloads">Recorded WAV files will appear here.</div>
@@ -52,11 +72,28 @@
       </details>
     </aside>
   </div>
-  <footer id="hint"></footer>
+  <footer><span id="network" role="status"></span><span id="hint"></span></footer>
 </main>
 <dialog id="roomDialog" aria-labelledby="roomTitle">
   <div class="row"><h2 id="roomTitle">Room &amp; invite</h2><button id="closeRoom" aria-label="Close">×</button></div>
+  <div class="row self"><b id="myName"></b><button id="editName">Edit name</button></div>
+  <div class="row"><h3 id="roomRosterLabel">In this room</h3><button id="createRoom">Create new room</button></div>
+  <ul class="roster" id="roomRoster" aria-labelledby="roomRosterLabel"></ul>
+  <details id="handoff" hidden>
+    <summary>Transfer hosting</summary>
+    <label for="successor">New host</label>
+    <select id="successor"></select>
+    <p>Everyone reconnects with microphones off. Check the transcription device after switching.</p>
+    <button id="transfer">Make selected device host</button>
+  </details>
+  <div id="providers" hidden>
+    <label for="provider">Transcription device</label>
+    <select id="provider"></select>
+    <p>Choose a trusted Mac to receive room audio. Changing devices ends the current clips.</p>
+  </div>
   <div id="sharing">
+    <label id="codeLabel" for="roomCode">Room code (case-sensitive)</label>
+    <input id="roomCode" readonly>
     <p>Anyone with this link can join, send audio and read captions.</p>
     <div id="qr"></div>
     <label for="link">Room link</label>
@@ -68,23 +105,24 @@
       <p id="siteHint"></p>
     </div>
   </div>
-  <div id="providers" hidden>
-    <label for="provider">Transcription device</label>
-    <select id="provider"></select>
-    <p>Choose a trusted Mac to receive room audio. Changing devices ends the current clips.</p>
-  </div>
   <form id="joinForm">
     <label for="joinLink">Join another room on this device</label>
-    <input id="joinLink" required placeholder="Paste the invite link">
+    <input id="joinLink" autocapitalize="none" autocomplete="off" spellcheck="false" required placeholder="Paste a room code or invite link">
     <p id="joinHint">Joining leaves this room and clears unsaved clips.</p>
     <button>Join room</button>
   </form>
 </dialog>
-<dialog id="editDialog">
+<dialog id="editDialog" aria-labelledby="editLabel">
   <form id="editForm">
+    <div id="welcome" hidden>
+      <h2>Welcome to Together</h2>
+      <p>Everyone in the room can see your name and shared captions. Your microphone starts off.</p>
+      <p><b>When you turn on your mic,</b> the transcription device records and saves everything it picks up, including quiet conversations and background sounds. With Apple Speech, it also saves background transcripts even when Background chat is hidden.</p>
+      <p>Let people nearby know before you turn on your mic.</p>
+    </div>
     <label for="name" id="editLabel">Display name</label>
-    <input id="name" maxlength="30" required>
-    <div class="row"><button type="button" id="cancelEdit">Cancel</button><button>Save</button></div>
+    <input id="name" maxlength="30" required pattern=".*\S.*" title="Enter a name with at least one non-space character.">
+    <div class="row"><button type="button" id="cancelEdit">Cancel</button><button id="saveName">Save</button></div>
   </form>
 </dialog>
 <dialog id="newDialog">
@@ -97,57 +135,47 @@
   </form>
 </dialog>
 <main id="dialog" hidden>
-  <div class="heading"><h1 id="title">Testing</h1><button id="refreshLibrary">Refresh</button></div>
+  <div class="heading"><h1 id="title">History</h1><button id="refreshLibrary">Refresh</button><button class="help" data-help="History" aria-label="History definitions">?</button></div>
   <div class="archiveLayout">
   <aside id="sidebar">
   <section id="groups">
     <h2>Conversations</h2>
-    <p>Saved on this device. Review remote clips on the device that transcribed them.</p>
+    <input type="search" id="historySearch" placeholder="Search names or transcripts" aria-label="Search names or transcripts">
+    <small id="matches" role="status"></small>
     <div id="groupList"></div>
-  </section>
-  <section id="studio">
-  <h2>Record an example</h2>
-  <p id="recordNotice">Room microphone off. Each take saves automatically on this Mac, including pauses. Stop at any time or record up to 60 seconds.</p>
-  <div id="recordPanel">
-  <label for="sentence">Reference sentence (optional)</label>
-  <textarea id="sentence" rows="3" maxlength="500" placeholder="What will you say?"></textarea>
-  <div id="exampleInput"></div>
-  <button id="record">Start recording</button>
-  <audio id="playback" controls hidden></audio>
-  <p id="comparison" role="status"></p>
-  <button id="save" hidden>Retry save</button>
-  </div>
-  <p id="saved" role="status"></p>
   </section>
   </aside>
   <section id="records">
-    <h2 id="libraryTitle">Saved examples</h2>
+    <div class="row"><h2 id="libraryTitle">Recordings</h2><button id="renameHistory" hidden>Rename</button></div>
     <p id="summary"></p>
     <div id="library"></div>
   </section>
   </div>
 </main>
+<dialog id="labelDialog" aria-labelledby="labelTitle">
+  <form id="labelForm">
+    <h2 id="labelTitle">Rename conversation</h2>
+    <label for="historyLabel">Label in this browser</label>
+    <input id="historyLabel" maxlength="80" required pattern=".*\S.*">
+    <div class="row"><button type="button" id="cancelLabel">Cancel</button><button>Save label</button></div>
+  </form>
+</dialog>
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <div class="row"><h2 id="helpTitle"></h2><button id="closeHelp" aria-label="Close">×</button></div>
+  <div id="definitions"></div>
+</dialog>
+<dialog id="micInfo" aria-labelledby="micInfoTitle">
+  <h2 id="micInfoTitle">Microphone processing</h2>
+  <p id="retention">While your mic is on, the transcription device receives and saves all audio, including quiet moments. Supported Apple Speech providers also save ungated transcripts. Let everyone know before recording.</p>
+  <p>The gate controls which audio becomes a shared caption. The − and + buttons change the meter scale without changing the gate.</p>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
 <template id="review">
   <p class="actual"></p>
-  <textarea rows="2" maxlength="5000" aria-label="Human reference" placeholder="Type what was actually said"></textarea>
-  <div class="row"><button class="reference" disabled>Save reference</button><a download>Download WAV</a></div>
-  <details class="lab">
-    <summary>Replay &amp; compare</summary>
-    <select aria-label="Replay method">
-      <option value="live">Stream at speaking speed</option>
-      <option value="full">Full recording</option>
-      <option value="prefix">Growing sentence · every second</option>
-      <option value="window">Last 3 seconds · every second</option>
-      <option value="chunks">Independent 1-second chunks</option>
-    </select>
-    <label><input type="checkbox"> Trim quiet pauses on a copy</label>
-    <div class="row settings" hidden>
-      <label>Gate (dBFS)<input type="number" min="-90" max="-1" value="-38"></label>
-      <label>Pause (ms)<input type="number" min="60" max="3000" step="20" value="360"></label>
-    </div>
-    <button class="run">Run comparison</button>
-    <div class="results"></div>
-  </details>
+  <div class="referencePanel">
+    <textarea rows="2" maxlength="5000" aria-label="Reference text" placeholder="Type what was actually said"></textarea>
+    <button class="reference" disabled>Save reference</button>
+  </div>
 </template>
 <template id="monitor">
   <div class="levels">
@@ -164,7 +192,7 @@
     <label><input type="checkbox" name="noiseSuppression">Noise suppression<small></small></label>
     <label><input type="checkbox" name="autoGainControl">Automatic gain<small></small></label>
     <label><input type="checkbox" name="echoCancellation">Echo cancellation<small></small></label>
-    <p>Shared by room and example recordings. Change before recording.</p>
+    <p>Change before recording.</p>
   </details>
 </template>
 <script src="peerjs.min.js"></script>
