@@ -61,6 +61,8 @@ input{width:100%;margin-top:8px}
 #meter div{background:#299c72;height:100%;width:0}
 input[type=range]{padding:0;margin:6px 0 0;accent-color:#175a49}
 p,footer,#downloads{line-height:1.5;color:#566861;font-size:14px}
+#connectionIssue:not([hidden]) ~ #empty{display:none}
+#connectionIssue{margin:12px 0 0;padding:12px 14px;border-left:4px solid #ffbcaa;border-radius:6px;background:#403331;color:#ffe1d7;overflow:auto;max-height:55%}
 #notice{color:#ffbcaa;margin:10px 0 0;overflow:auto;max-height:25%}
 #files h2{margin:0}
 #clear{border:none;padding:6px}
@@ -380,3 +382,23 @@ nav button[aria-current=page]{background:#d9ebdf;color:#134b3b}
 
 .waveform .levelProbe{width:1px;background:#132d29;box-shadow:1px 0 #ffffffb0;pointer-events:none}
 .waveLegend .levelLabel{font-weight:600;color:#175a49;white-space:nowrap}
+
+/* The pending request owns focus until the host decides or the guest cancels. */
+header #status{width:auto;min-height:32px;padding:5px 12px;border:1px solid #ccdcd4;border-radius:18px;background:#fff;color:#235647;font-size:13px;text-align:center}
+#approval,#diagnostics{width:min(92vw,470px);max-height:92dvh;overflow:auto;padding:clamp(20px,5vw,36px);border-radius:26px;box-shadow:0 20px 96px #05272040}
+#approval{text-align:center}
+#approval::backdrop{background:#071f1bc4;backdrop-filter:blur(5px)}
+.pairMark{display:grid;place-items:center;width:58px;height:58px;margin:0 auto 14px;color:#aff4c9;background:#164b41;border-radius:18px}
+#pairRoom{font:600 14px ui-monospace,monospace;color:#346858;margin-bottom:8px}
+#approvalTitle{font-size:clamp(23px,5vw,28px);line-height:1.15;letter-spacing:-.035em;text-wrap:balance}
+#pairHelp{font-size:16px;margin:14px auto 20px;text-wrap:pretty}
+#pairCode{display:block;border-radius:18px;background:#123b32;color:#c0ffda;font:650 clamp(33px,10vw,52px)/1.25 ui-monospace,monospace;letter-spacing:.04em;padding:20px 0}
+#approval .pairStatus{margin:18px 0 8px;text-wrap:balance}
+#approval #pairDiagnostics{background:#e8f4ed;color:#164b41}
+#approval #cancelPair{background:transparent;color:#445954;margin-top:4px}
+#checks{list-style:none;padding:0}
+#checks li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e0e7e2;font-size:15px}
+#checks b{font-size:13px;color:#6a7771}
+#checks [data-state=Passed] b{color:#16724c}
+#checks [data-state=Failed] b{color:#ad3621}
+#checks [data-state=Waiting] b{color:#93620c}

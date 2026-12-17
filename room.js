@@ -1,391 +1,228 @@
-// The coordinator owns membership. A selected Mac receives audio directly and
-// returns only caption messages to the coordinator for distribution.
-const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
-  n => n.toString(16).padStart(2,'0')).join('')
-const shortCode = /^[A-Za-z0-9]{5}$/
-export const validRoom = code => shortCode.test(code) || /^[a-f0-9]{32}\.[a-f0-9]{32}$/.test(code)
-export function newCode() {
-  const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-  let code = ''
-  while (code.length<5) {
-    const n = crypto.getRandomValues(new Uint8Array(1))[0]
-    if (n<248) code += alphabet[n%62]
-  }
-  return code
+// Room codes route connections. Identity is negotiated inside the data channel.
+const algorithm = {name:'ECDSA',namedCurve:'P-256'}
+const signature = {name:'ECDSA',hash:'SHA-256'}
+const bytes = value => new TextEncoder().encode(JSON.stringify(value))
+export const hex = data => Array.from(new Uint8Array(data),n=>n.toString(16).padStart(2,'0')).join('')
+const decode = value => Uint8Array.from(value.match(/../g),n=>parseInt(n,16))
+export const nonce = () => hex(crypto.getRandomValues(new Uint8Array(16)))
+export const validRoom = code => typeof code==='string' && /^[a-f0-9]{8}$/.test(code)
+const validKey = code => typeof code==='string' && /^04[a-f0-9]{128}$/.test(code)
+export const digest = async value => hex(await crypto.subtle.digest('SHA-256',bytes(value)))
+export const route = code => 'together-v2-'+code
+export const generate = (extractable=false) => crypto.subtle.generateKey(algorithm,extractable,['sign','verify'])
+export const publicID = async pair => hex(await crypto.subtle.exportKey('raw',pair.publicKey))
+export const sign = async (key,msg) => hex(await crypto.subtle.sign(signature,key,bytes(msg)))
+export async function verify(id,msg,proof) {
+  if (!validKey(id) || typeof proof!=='string' || !/^[a-f0-9]{128}$/.test(proof)) return false
+  const key = await crypto.subtle.importKey('raw',decode(id),algorithm,false,['verify'])
+  return crypto.subtle.verify(signature,key,decode(proof),bytes(msg))
+}
+export async function pairingCode(proof) {
+  return String(parseInt((await digest(proof)).slice(0,12),16)%1000000).padStart(6,'0')
 }
 
-export async function roomKeys(code) {
-  if (!validRoom(code)) throw Error('Invalid room link')
-  if (!shortCode.test(code)) return code.split('.')
-  // Keep the invite itself out of the signaling ID.
-  const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code))
-  return [Array.from(new Uint8Array(hash,0,16),n=>n.toString(16).padStart(2,'0')).join(''),code]
+// Store the non-exportable private CryptoKey itself, never a bearer token.
+async function device() {
+  const candidate=await generate()
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('together.identity',1)
+    request.onupgradeneeded=()=>request.result.createObjectStore('keys')
+    request.onerror=()=>reject(request.error)
+    request.onsuccess=()=>{
+      const db=request.result
+      const tx=db.transaction('keys','readwrite')
+      const store=tx.objectStore('keys')
+      const read=store.get('browser')
+      read.onsuccess=()=>{
+        if (read.result) return
+        try { store.put(candidate,'browser') } catch { tx.abort() }
+      }
+      tx.oncomplete=()=>resolve(read.result || candidate)
+      tx.onabort=()=>reject(tx.error)
+      db.close()
+    }
+  })
 }
 
-export async function createRoom({invite, apple, audio, caption, comparison, state, network, providers, beforeSwitch, onConversation, profile, rosterChanged}) {
-  const room = invite || newCode()
-  const [owner,secret] = await roomKeys(room)
-  // A connection is disposable. The browser keeps one speaker key per room.
-  const speakerKey='together.speaker.'+owner
-  let speakerId=random()
+const unsupported = 'WebRTC data channels are unavailable in this browser. Check browser restrictions or open this link in another browser.'
+const blocked = 'WebRTC could not connect. A network or VPN may be blocking it. Try another network or mobile data, and check that the host is online.'
+const signaling = 'Cannot reach the room signaling service. Check your internet connection and try again.'
+export function checkWebRTC(Connection = globalThis.RTCPeerConnection) {
+  let pc
   try {
-    speakerId=localStorage.getItem(speakerKey) || speakerId
-    localStorage.setItem(speakerKey,speakerId)
-  } catch {}
-  const resumeKey='together.resume'
-  let resume
-  try {
-    const saved=JSON.parse(sessionStorage.getItem(resumeKey))
-    if (saved?.owner===owner && performance.getEntriesByType('navigation')[0]?.type==='reload')
-      resume=saved
-    sessionStorage.removeItem(resumeKey)
-  } catch {}
-  const recent=new Map(), colors=new Map()
-  let peer, id, host = false, timer, transferring = false
-  const guests = new Map()
-  const sources = new Map()
-  let directAccepted=false
-  let control, direct, chosen = owner, ended = false
-  let members = []
-  let roomName = 'Together room'
-  function identity(name,mic) {
-    profile = name
-    const member=members.find(m=>m.id===id)
-    if (!member || (member.name===name && member.mic===mic)) return
-    if (host) {
-      Object.assign(member,{name,mic})
-      announce()
-    } else if (control?.open) control.send({profile:{name,mic}})
-  }
-  function rename(name) {
-    if (!host) return
-    roomName=name
-    announce()
-  }
-  let nextColor = 0
-  // History never stores the signaling ID or invite secret.
-  const roomId = random()
-  let conversation = null
-  function renameConversation(name) {
-    name=name.trim().slice(0,80)
-    if (host && conversation && name) announce(chosen,{...conversation,name})
-  }
-  function startConversation(name) {
-    if (!host) return
-    const number = (conversation?.number || 0)+1
-    announce(chosen,{roomId:conversation?.roomId || roomId,id:random(),number,name:name?.trim().slice(0,80) || 'Conversation '+number,
-      startedAt:Date.now()})
-  }
-  const options = label => ({label,reliable:true,serialization:'binary'})
-  const connected = () => host || !!control?.open
-  const receiver = () => host ? guests.get(chosen) : chosen === owner ? control : direct
+    pc=new Connection()
+    pc.createDataChannel('check').close()
+    return ''
+  } catch { return unsupported }
+  finally { pc?.close() }
+}
 
-  function refresh() {
-    const local = chosen === id
-    const available = connected() && (local || (receiver()?.open && (host || chosen===owner || directAccepted)))
-    const provider=members.find(m=>m.id===chosen)
-    state({ready:!!available,local,apple:!!provider?.apple,continuous:!!provider?.continuous,comparison:!!provider?.comparison,
-      count:members.length,ended})
-  }
-  function remember(msg) {
-    if (!conversation || msg.conversation!==conversation.id || typeof msg.text!=='string') return false
-    recent.set(msg.id,msg)
-    if (recent.size>100) recent.delete(recent.keys().next().value)
-    caption(msg)
-    return true
-  }
-  function distribute(msg) {
-    if (!remember(msg)) return
-    for (const ch of guests.values()) if (ch.open) ch.send({caption:msg})
-  }
-  function publish(msg) {
-    if (!connected() || chosen !== id || ended) return
-    if (host) distribute(msg)
-    else if (control?.open) control.send({caption:msg})
-  }
-  function input(from, data) {
-    const member = members.find(m=>m.id===from)
-    if (!apple || !member || chosen!==id) return
-    // Reply on the sender's audio channel. Never broadcast the ungated text.
-    audio(from,data,member.color,member.name,msg=>{
-      if (ended || chosen!==id) return
-      if (from===id) return comparison(msg)
-      const ch=host?guests.get(from):from===owner?control:sources.get(from)
-      if (ch?.open) ch.send({comparison:msg})
-    },member.speakerId)
-  }
-  function send(data) {
-    if (!connected()) return
-    if (chosen===id) return input(id,data)
-    const ch = receiver()
-    if (ch?.open) ch.send(data instanceof Int16Array ? data.buffer : data)
-  }
-  function cleanup(ch, fn) {
-    const session = peer
-    let closed = false
-    const fail = () => {
-      if (closed) return
-      closed = true
-      if (!ended && peer===session) fn()
-      ch.close()
-    }
-    ch.peerConnection?.addEventListener('connectionstatechange',()=>{
-      if (['closed','failed'].includes(ch.peerConnection?.connectionState)) fail()
-    })
-    ch.on('close',fail)
-    ch.on('data',msg=>{ if (msg?.leave) fail() })
-    ch.on('error',fail)
-    setTimeout(()=>{ if (!ch.open) fail() },20000)
-    return fail
-  }
+function browserDetails(temporary) {
+  const nav=globalThis.navigator || {}
+  const ua=nav.userAgent || ''
+  const tablet=/iPad|Tablet/i.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints>1) ||
+    (/Android/.test(ua) && !/Mobile/.test(ua))
+  const type=tablet?'Tablet':/Mobile|iPhone|Android/.test(ua)?'Phone':'Desktop'
+  const browser=ua.match(/(?:EdgA?|EdgiOS|OPR|Firefox|FxiOS|CriOS)\/[\d.]+/)?.[0] ||
+    ua.match(/Chrome\/[\d.]+/)?.[0] || (ua.includes('Safari')?'Safari '+(ua.match(/Version\/([\d.]+)/)?.[1]||''):'Unknown')
+  const platform=tablet && /Macintosh/.test(ua)?'iPadOS':nav.userAgentData?.platform || nav.platform || 'Unknown'
+  return [type,platform,browser,nav.language,ua,temporary?'Temporary':'Persistent'].map(x=>String(x||'').slice(0,300))
+}
 
-  function update(roster) {
-    const changed = chosen !== roster.chosen
-    const switched=roster.conversation?.id !== conversation?.id
-    if (roster.conversation && (switched || roster.conversation.name!==conversation?.name)) {
-      if (conversation && switched) beforeSwitch()
-      if (switched) recent.clear()
-      conversation = roster.conversation
-      onConversation(conversation,switched)
-      if (resume?.conversation?.id===conversation.id) {
-        for (const msg of resume.captions) remember(msg)
-      }
-      resume=null
-    }
-    if (changed) {
-      beforeSwitch()
-      chosen = roster.chosen
-      const old = direct
-      direct = null
-      old?.close()
-    }
-    members = roster.members
-    for (const m of members) if (m.speakerId) colors.set(m.speakerId,m.color)
-    roomName = roster.roomName || roomName
-    rosterChanged({roomName,members,owner,id,chosen})
-    for (const [from,ch] of sources) {
-      if (chosen !== id || !members.some(m=>m.id===from)) ch.close()
-    }
-    if (!host && chosen !== owner && chosen !== id && !direct) {
-      directAccepted=false
-      const ch = direct = peer.connect(chosen, options('audio'))
-      ch.on('open',()=>ch.send({secret}))
-      ch.on('data',msg=>{
-        if (msg?.accepted && ch===direct) { directAccepted=true; refresh() }
-        if (msg?.comparison && ch===direct) comparison(msg.comparison)
-      })
-      cleanup(ch,()=>{
-        if (direct!==ch) return
-        direct = null
-        refresh()
-        network('Audio link lost. Rejoin the room or change transcription devices.')
-      })
-    }
-    refresh()
+export async function createRoom({invite:room,issue,approval=()=>{},diagnostics=()=>{},caption,comparison,state,network,beforeSwitch,onConversation,profile,rosterChanged},loadDevice=device) {
+  if (!validRoom(room)) throw Error('Open the full room link from Together for Mac.')
+  const owner=route(room)
+  const pinName='together.host.'+room
+  let pinned=''
+  try { pinned=globalThis.localStorage?.getItem(pinName)||'' } catch {}
+  let step=1
+  const progress=(n,message='')=>{step=n;diagnostics(n,message)}
+  let temporary=false
+  const keys=await loadDevice().catch(()=>{temporary=true;return generate()})
+  const key=await publicID(keys)
+  let peer,channel,timer,conversation,ready=false,ended=false,attempt=0
+  function reset() {
+    approval(null)
+    clearTimeout(timer)
+    const old=peer
+    peer=channel=null
+    ready=false
+    old?.destroy()
+    rosterChanged({roomName:'Together',members:[],owner,id:null,chosen:owner})
+    state({count:0,ready:false,ended})
   }
-  function announce(next=chosen,current=conversation) {
-    // Membership is in join order. Keep a valid manual choice across updates.
-    const macs=members.filter(m=>m.apple && (m.id===owner || guests.get(m.id)?.open))
-    if (!macs.some(m=>m.id===next)) next=macs[0]?.id ?? owner
-    const roster = {heartbeat:true,members,chosen:next,conversation:current,roomName}
-    // Notify the receiving Mac before any member starts sending to it.
-    guests.get(next)?.send({roster})
-    for (const [key,ch] of guests) if (ch.open && key!==next) ch.send({roster})
-    update(roster)
-    providers(macs,chosen,owner)
-  }
-  function select(next) {
-    if (host && members.some(m=>m.id===next && m.apple)) announce(next)
-  }
-  function incoming(ch) {
-    const session = peer
-    const from = ch.peer
-    const map = host ? guests : sources
-    if ((!host && (!apple || ch.label!=='audio')) || (host && ch.label!=='room')) return ch.close()
-    let accepted = false
-    const timeout = setTimeout(()=>{ if (!accepted) ch.close() },15000)
-    let watchdog
-    const disconnect=cleanup(ch,()=>{
-      clearTimeout(timeout)
-      clearInterval(watchdog)
-      if (map.get(from)!==ch) return
-      map.delete(from)
-      input(from,'mute')
-      if (host) {
-        members = members.filter(m=>m.id!==from)
-        announce()
-      }
-    })
-    // A closed Mac tab can leave WebRTC reporting an open channel.
-    // Updated guests already ping every three seconds.
-    let lastSeen=performance.now()
-    ch.on('data',msg=>{
-      if (peer!==session || ended || (accepted && map.get(from)!==ch)) return
-      lastSeen=performance.now()
-      if (!accepted) {
-        if (msg?.secret !== secret || map.has(from)) return ch.close()
-        accepted = true
-        map.set(from,ch)
-        if (host) {
-          if (msg.apple && msg.heartbeat) {
-            watchdog=setInterval(()=>{
-              if (ended || session!==peer || map.get(from)!==ch) return clearInterval(watchdog)
-              if (chosen===from && performance.now()-lastSeen>10000) disconnect()
-            },1000)
-          }
-          const key=typeof msg.speakerId==='string' && /^[a-f0-9]{32}$/.test(msg.speakerId)?msg.speakerId:random()
-          members.push({id:from,speakerId:key,apple:msg.apple===true,continuous:msg.continuous===true,comparison:msg.comparison===true,color:colors.get(key) || 1+nextColor++%7,
-            name:String(msg.name || 'Guest').slice(0,30),mic:false})
-          announce()
-          // The ordered channel delivers the conversation before its captions.
-          if (msg.resume===conversation?.id) {
-            for (const saved of recent.values()) ch.send({caption:saved})
-          }
-        } else ch.send({accepted:true})
-        return
-      }
-      if (host && msg?.ping) return ch.send({pong:true})
-      if (host && from===chosen && msg?.comparison) return comparison(msg.comparison)
-      if (host && msg?.profile) {
-        const m=members.find(m=>m.id===from)
-        if (!m) return
-        m.name=String(msg.profile.name || 'Guest').slice(0,30)
-        m.mic=msg.profile.mic===true
-        return announce()
-      }
-      if (host && from===chosen && typeof msg?.caption?.text==='string') {
-        distribute(msg.caption)
-      } else input(from,msg)
-    })
-  }
-  // PeerServer arbitrates concurrent claims for the fixed room ID. A busy
-  // ID means someone is hosting, even if WebRTC has yet to connect.
-  function connect(claim=true, priorityUntil=0) {
+  function retry(message) {
     if (ended) return
-    id = claim ? owner : random()
-    const session = peer = new Peer(id,{secure:true})
-    const current = () => !ended && peer===session
-    const timeout = setTimeout(()=>{
-      if (current() && !session.open) retry('Signaling timed out. Retrying…')
-    },15000)
-    session.on('connection',ch=>{
-      if (current()) incoming(ch)
-      else ch.close()
-    })
-    session.on('open',()=>{
-      clearTimeout(timeout)
+    progress(step,message)
+    reset()
+    issue(message)
+    network('Reconnecting…')
+    timer=setTimeout(connect,Math.min(12000,1500*2**Math.min(attempt++,3)))
+  }
+  function halt(message) {
+    ended=true
+    progress(step,message)
+    reset()
+    issue(message)
+    network('Reload the page to try again.')
+  }
+  function connect() {
+    if (ended) return
+    progress(1)
+    const id=nonce()
+    const session=peer=new Peer(id,{secure:true})
+    const current=()=>peer===session && !ended
+    let phase='signaling',last=Date.now(),hostKey,code
+    const watch=()=>{
       if (!current()) return
-      network('')
-      if (host || control) return
-      if (claim) {
-        host = true
-        members = [{id,speakerId,apple,continuous:true,comparison:true,color:0,name:profile,mic:false}]
-        nextColor = 0
-        if (conversation) announce()
-        else if (resume?.conversation) {
-          roomName=resume.roomName
-          announce(owner,resume.conversation)
-        }
-        else startConversation()
-        return
-      }
-      const ch = control = session.connect(owner,options('room'))
-      if (!ch) return retry('Host unavailable. Retrying…')
-      // A vanished browser can leave a data channel apparently open.
-      // Only probe hosts that advertise support for this protocol.
-      let missed = 0, heartbeat
-      const probe = () => {
-        if (!current()) return clearInterval(heartbeat)
-        if (!ch.open || ++missed>4) return retry('Host stopped responding. Reconnecting…')
-        ch.send({ping:true})
-      }
-      const handshake = setTimeout(()=>{
-        if (current() && !members.length) retry('Waiting for the host. Retrying…')
-      },15000)
-      ch.on('open',()=>{ if (current()) ch.send({secret,speakerId,apple,heartbeat:true,continuous:true,comparison:true,name:profile,
-        resume:conversation?.id || resume?.conversation?.id || ''}) })
-      ch.on('data',msg=>{
-        if (!current()) return
-        missed = 0
-        if (msg?.pong) return
-        if (msg?.comparison && chosen===owner) return comparison(msg.comparison)
-        if (msg?.roster) {
-          if (msg.roster.heartbeat && !heartbeat) heartbeat = setInterval(probe,3000)
-          clearTimeout(handshake)
-          update(msg.roster)
-        } else if (msg?.successor) {
-          clearInterval(heartbeat)
-          if (msg.successor===id) retry('Taking over hosting…',700,true,Date.now()+4500)
-          else retry('Changing hosts…',2300,false)
-        }
-        else if (msg?.caption) remember(msg.caption)
-        else input(owner,msg)
-      })
-      cleanup(ch,()=>{
-        clearTimeout(handshake)
-        clearInterval(heartbeat)
-        retry('Host disconnected. Finding a host…')
-      })
+      if (Date.now()-last>16000) return retry(phase==='signaling'?signaling:
+        phase==='connecting'?blocked:'The Mac stopped responding. Check that Together is running.')
+      if ((phase==='waiting' || ready) && channel?.open) channel.send({ping:true})
+      timer=setTimeout(watch,3000)
+    }
+    watch()
+    session.on('connection',ch=>ch.close())
+    session.on('error',e=>{
+      if (!current()) return
+      if (e.type==='browser-incompatible') return halt(unsupported)
+      if (e.type==='peer-unavailable') return retry('Waiting for the host. Check the invite and make sure Together is running on the Mac.')
+      if (e.type==='webrtc') {progress(3);return retry(blocked)}
+      if (!ready) retry(signaling)
     })
     session.on('disconnected',()=>{
-      if (!current()) return
-      network('Signaling offline. Reconnecting…')
-      setTimeout(()=>{
-        if (!current() || !session.disconnected) return
-        if (session.destroyed) retry('Reconnecting…')
-        else session.reconnect()
-      },4000)
+      if (!current() || session.destroyed) return
+      diagnostics(1,signaling)
+      session.reconnect()
     })
-    session.on('error',err=>{
+    session.on('open',()=>{
       if (!current()) return
-      clearTimeout(timeout)
-      if (claim && err.type==='unavailable-id') {
-        if (Date.now()<priorityUntil) return retry('Taking over hosting…',300,true,priorityUntil)
-        return retry('Joining room…',0,false)
-      }
-      if (connected() && !session.destroyed && ['peer-unavailable','webrtc','network'].includes(err.type)) return
-      retry('PeerJS connection issue ('+err.type+'). Retrying…',2000)
+      if (channel) return progress(step)
+      progress(2)
+      phase='connecting'
+      last=Date.now()
+      const ch=channel=session.connect(owner,{label:'together-v2',reliable:true,serialization:'binary'})
+      if (!ch) return retry(signaling)
+      const lost=()=>{if (current()) retry(phase==='connecting'?blocked:'Connection to the Mac lost.')}
+      ch.on('close',lost)
+      ch.on('error',lost)
+      ch.peerConnection?.addEventListener('signalingstatechange',()=>{
+        if (current() && phase==='connecting' && ch.peerConnection?.remoteDescription) progress(3)
+      })
+      const hello=nonce()
+      ch.on('open',()=>{
+        if (!current()) return
+        last=Date.now()
+        progress(4)
+        phase='verifying'
+        issue('')
+        network('Verifying host…')
+        ch.send({hello})
+      })
+      ch.on('data',async msg=>{
+        if (!current()) return
+        last=Date.now()
+        if (phase==='verifying') {
+          phase='signing'
+          try {
+            hostKey=msg.hostKey
+            if (pinned && hostKey!==pinned) return halt('The host key changed for this room. Check the room code with the Mac owner.')
+            const transcript=['together-v2',room,hostKey,id,hello,msg.challenge]
+            if (!await verify(hostKey,transcript,msg.proof)) throw Error()
+            let credential=''
+            try { credential=localStorage.getItem('together.grant.'+hostKey)||'' } catch { temporary=true }
+            const details=browserDetails(temporary)
+            const proof=await sign(keys.privateKey,[...transcript,key,profile,details,credential])
+            code=await pairingCode(proof)
+            if (!current()) return
+            progress(5)
+            phase='waiting'
+            ch.send({key,name:profile,proof,details,credential})
+            network('Checking device approval…')
+          } catch { if (current()) halt('Could not verify this host. Ask for a fresh room link.') }
+          return
+        }
+        if (phase!=='waiting' && phase!=='admitted' && !ready) return
+        if (msg?.denied) return halt(msg.blocked?'This browser was rejected. Ask the host to undo the rejection, then reload.':'The host declined or ended this connection.')
+        if (phase==='waiting' && msg?.pending) {
+          network('Waiting for approval')
+          approval({code,room,temporary})
+          return
+        }
+        if (phase==='waiting' && typeof msg?.grant==='string' && /^[0-9a-f]{32}$/.test(msg.grant)) {
+          pinned=hostKey
+          try {
+            localStorage.setItem(pinName,hostKey)
+            if (!temporary) localStorage.setItem('together.grant.'+hostKey,msg.grant)
+          } catch { temporary=true }
+          phase='admitted'
+          return
+        }
+        if (phase==='waiting') return
+        if (msg?.roster) {
+          const {members,conversation:next,roomName}=msg.roster
+          if (!members.some(m=>m.id===id)) return
+          const switched=next.id!==conversation?.id
+          if (conversation && switched) beforeSwitch()
+          if (switched || conversation.name!==next.name) onConversation(next,switched)
+          conversation=next
+          if (!ready) {
+            approval(null)
+            progress(6)
+          }
+          phase='active'
+          ready=true
+          attempt=0
+          issue('')
+          network(temporary?'Approval lasts for this visit only. Browser storage is unavailable.':'')
+          rosterChanged({roomName,members,owner,id,chosen:owner})
+          state({count:members.length,ready:true,apple:true,continuous:true,comparison:true})
+        } else if (ready && msg?.caption?.conversation===conversation.id) caption(msg.caption)
+        else if (ready && msg?.comparison) comparison(msg.comparison)
+      })
     })
-  }
-  function reset() {
-    const old = peer
-    peer = control = direct = null
-    guests.clear()
-    sources.clear()
-    members = []
-    host = transferring = false
-    chosen = owner
-    old?.destroy()
-  }
-  function retry(message,delay=600+Math.random()*700,claim=true,priorityUntil=0) {
-    if (ended) return
-    clearTimeout(timer)
-    if (members.length) beforeSwitch()
-    reset()
-    rosterChanged({roomName,members,owner,id:null,chosen})
-    refresh()
-    network(message)
-    timer = setTimeout(()=>connect(claim,priorityUntil),delay)
-  }
-  function transfer(next) {
-    if (!host || transferring || !guests.get(next)?.open) return
-    transferring = true
-    for (const ch of guests.values()) if (ch.open) ch.send({successor:next})
-    // Give the reliable channels time to flush before releasing the ID.
-    timer = setTimeout(()=>retry('Changing hosts…',1800,false),500)
   }
   connect()
-  return {room,send,publish,select,transfer,startConversation,renameConversation,identity,rename,close(){
-    if (conversation) {
-      try {
-        sessionStorage.setItem(resumeKey,JSON.stringify({owner,roomName,conversation,captions:[...recent.values()]}))
-      } catch {}
-    }
-    ended = true
-    clearTimeout(timer)
-    for (const ch of [control,direct,...guests.values(),...sources.values()]) {
-      if (ch?.open) ch.send({leave:true})
-    }
-    reset()
-  }}
+  return {room,identity(name,mic){profile=name;if (ready) channel.send({profile:{name,mic}})},
+    send(data){if (ready && channel.open) channel.send(data instanceof Int16Array?data.buffer:data)},
+    close(){ended=true;reset()}}
 }

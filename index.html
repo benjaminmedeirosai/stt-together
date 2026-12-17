@@ -3,23 +3,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Together · Live captions</title>
-<link rel="stylesheet" href="style.css?v=19193001dc96">
+<link rel="stylesheet" href="style.css?v=d6ad57a37fcd">
 <link rel="icon" href="data:,">
 <header>
   <strong><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#164b41"/><path d="M8 16v4m5-9v14m5-19v24m5-18v12m5-8v4" stroke="#aff4c9" stroke-width="2.8" stroke-linecap="round"/></svg>Together</strong>
-  <span id="status">Connecting…</span>
+  <button id="status" aria-haspopup="dialog" title="Connection diagnostics">Connecting…</button>
   <nav aria-label="Workspace">
     <button id="liveTab" aria-current="page">Live</button>
-    <button id="historyTab">History</button>
+    <button id="historyTab" hidden>History</button>
     <button id="invite">Room &amp; invite</button>
   </nav>
 </header>
 <main id="livePage" class="connecting">
   <div class="heading"><h1 id="roomName"></h1>
-    <button id="editRoom" aria-label="Rename room" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg><span>Rename</span></button>
-    <button id="newConversation" aria-label="New conversation" hidden>+ New<span> conversation</span></button></div>
+  </div>
   <div class="roomMeta">
-    <button id="editConversation" disabled title="Rename conversation"><span id="conversationName"></span>
+    <button id="editConversation" disabled title="Current conversation"><span id="conversationName"></span>
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg>
     </button>
     <span id="liveCode"></span><span class="badge" id="mode"></span>
@@ -49,6 +48,7 @@
         <button id="applyGate"></button>
         <button id="closeAdvice">Dismiss</button>
       </div>
+      <p id="connectionIssue" role="alert" hidden></p>
       <p id="notice" role="status"></p>
       <div id="feed" aria-live="polite"></div>
       <div id="empty">
@@ -74,41 +74,39 @@
   </div>
   <footer><span id="network" role="status"></span><span id="hint"></span></footer>
 </main>
+<dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="pairHelp">
+  <div class="pairMark" aria-hidden="true"><svg viewBox="0 0 36 36" width="40" height="40"><path d="M8 16v4m5-9v14m5-19v24m5-18v12m5-8v4" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg></div>
+  <div id="pairRoom"></div>
+  <h2 id="approvalTitle">Waiting for host approval</h2>
+  <p id="pairHelp">Compare this code with the Mac host. Ask them to approve your browser only if both codes match.</p>
+  <output id="pairCode"></output>
+  <p id="pairStorage" hidden>This browser can only remember approval for this visit.</p>
+  <p class="pairStatus">Your microphone is off. This window will close when approved.</p>
+  <button id="pairDiagnostics">Connection diagnostics</button>
+  <button id="cancelPair">Cancel request</button>
+</dialog>
+<dialog id="diagnostics" aria-labelledby="diagnosticsTitle">
+  <h2 id="diagnosticsTitle">Connection diagnostics</h2>
+  <ol id="checks"></ol>
+  <p id="checkMessage" role="status"></p>
+  <form method="dialog"><button autofocus>Close</button></form>
+</dialog>
 <dialog id="roomDialog" aria-labelledby="roomTitle">
   <div class="row"><h2 id="roomTitle">Room &amp; invite</h2><button id="closeRoom" aria-label="Close">×</button></div>
   <div class="row self"><b id="myName"></b><button id="editName">Edit name</button></div>
-  <div class="row"><h3 id="roomRosterLabel">In this room</h3><button id="createRoom">Create new room</button></div>
+  <div class="row"><h3 id="roomRosterLabel">In this room</h3></div>
   <ul class="roster" id="roomRoster" aria-labelledby="roomRosterLabel"></ul>
-  <details id="handoff" hidden>
-    <summary>Transfer hosting</summary>
-    <label for="successor">New host</label>
-    <select id="successor"></select>
-    <p>Everyone reconnects with microphones off. Check the transcription device after switching.</p>
-    <button id="transfer">Make selected device host</button>
-  </details>
-  <div id="providers" hidden>
-    <label for="provider">Transcription device</label>
-    <select id="provider"></select>
-    <p>The first available Mac receives room audio automatically. Changing devices ends the current clips.</p>
-  </div>
   <div id="sharing">
-    <label id="codeLabel" for="roomCode">Room code (case-sensitive)</label>
-    <input id="roomCode" readonly>
-    <p>Share only with people you trust. Anyone with the link can join and read captions. A Mac that joins can become the recording device.</p>
+    <p>Share only with people you trust. The Mac host must approve each new browser before it can read captions or send audio.</p>
     <div id="qr"></div>
     <label for="link">Room link</label>
     <input id="link" readonly>
     <button id="copy">Copy invite link</button>
-    <div id="siteSettings" hidden>
-      <label for="site">Published client URL</label>
-      <input id="site" type="url" placeholder="https://username.github.io/stt-together/">
-      <p id="siteHint"></p>
-    </div>
   </div>
   <form id="joinForm">
     <label for="joinLink">Join another room on this device</label>
-    <input id="joinLink" autocapitalize="none" autocomplete="off" spellcheck="false" required placeholder="Paste a room code or invite link">
-    <p id="joinHint">Joining leaves this room and clears unsaved clips.</p>
+    <input id="joinLink" autocapitalize="none" autocomplete="off" spellcheck="false" required placeholder="Room code or invite link">
+    <p id="joinHint">Joining leaves the current room.</p>
     <button>Join room</button>
   </form>
 </dialog>
@@ -117,21 +115,13 @@
     <div id="welcome" hidden>
       <h2>Welcome to Together</h2>
       <p>Everyone in the room can see your name and shared captions. Your microphone starts off.</p>
+      <p>The Mac host can see and save your browser, device type, language and connection address when available. This helps them review requests.</p>
       <p><b>When you turn on your mic,</b> the transcription device records and saves everything it picks up, including quiet conversations and background sounds. With Apple Speech, it also saves background transcripts even when Background chat is hidden.</p>
       <p>Let people nearby know before you turn on your mic.</p>
     </div>
     <label for="name" id="editLabel">Display name</label>
     <input id="name" maxlength="30" required pattern=".*\S.*" title="Enter a name with at least one non-space character.">
     <div class="row"><button type="button" id="cancelEdit">Cancel</button><button id="saveName">Save</button></div>
-  </form>
-</dialog>
-<dialog id="newDialog">
-  <form id="newForm">
-    <h2>New conversation</h2>
-    <label for="newName">Name (optional)</label>
-    <input id="newName" maxlength="80" autocomplete="off">
-    <p>Everyone stays connected. The current clips finish and live captions clear for the whole room.</p>
-    <div class="row"><button type="button" id="cancelNew">Cancel</button><button id="startNew">Start conversation</button></div>
   </form>
 </dialog>
 <main id="dialog" hidden>
@@ -197,5 +187,5 @@
 </template>
 <script src="peerjs.min.js?v=7604d8c31bec"></script>
 <script src="qrcode.js?v=18ae399f8118"></script>
-<script type="module" src="app.js?v=9f296e476253"></script>
+<script type="module" src="app.js?v=4300e188f6d9"></script>
 </html>

@@ -1,21 +1,23 @@
 import {audioReplayButton,replayButton,stopReplay,setting,remember,groupClips,analysis,speakerReview,setupHelp,rangePlayer} from './history.js?v=e28bece717a0'
 import {backgroundInsertions,LiveSpeech,postAudio,score,localClips} from './speech.js?v=6cf5050eff5e'
-import {createRoom,validRoom} from './room.js?v=8906c258794e'
+import {checkWebRTC,createRoom,validRoom} from './room.js?v=1cb7203e2eb0'
 import {liveGate, wav, PeakHistory, peakStyle, levelHeight, frameLevel,gateEstimates} from './gate.js?v=9d5716ad2c60'
 
 const $ = id => document.getElementById(id)
 setupHelp($('helpDialog'))
-let host = false
-const config = ['localhost','127.0.0.1'].includes(location.hostname)
-  ? await fetch('config').then(r=>r.json()).catch(()=>({})) : {}
+const companion=window.togetherHost
+const host=!!companion
+const config=host ? await fetch('config').then(r=>r.json()) : {}
 const apple = !!config.apple
+$('historyTab').hidden=!host
+$('invite').hidden=host
+$('mic').hidden=host
 function setMode(enabled) {
   $('mode').textContent=enabled?'Apple Speech · English':'Awaiting Mac'
   $('empty').querySelector('h2').textContent=enabled?'Waiting for speech':'Waiting for transcription'
   $('empty').querySelector('p').textContent=enabled
     ? 'Captions appear here when anyone in the room speaks.'
-    : host ? 'Join this room from the Mac running Together. Transcription connects automatically.'
-    : 'The mic will be available when a Mac running Together connects.'
+    : 'Connect to the Mac host to enable your microphone.'
 }
 let conversation, page='live', selectedGroup, listVersion=0
 const saving = new Set()
@@ -46,7 +48,7 @@ async function archive(blob, speaker, reference, result, metadata) {
   // Save the audio even when the analyzer fails.
   const item = await postAudio('examples',blob,{'X-Recording':hex(JSON.stringify(metadata)),'X-Speaker':hex(speaker),'X-Sentence':hex(reference)})
   if (result) {
-    result.then(async data=>{
+    await result.then(async data=>{
       await patch(item.id,data)
       if (page!=='live') updateResult(item.id,{...data,chunks:data.trace?.chunks?.length,
         revisions:data.trace?.revisions?.length,finishMs:data.trace?.finishMs})
@@ -56,11 +58,10 @@ async function archive(blob, speaker, reference, result, metadata) {
 }
 function complete(turn) {
   if (!turn.frames.length) return
-  save(turn)
   const blob = wav(turn.frames)
   const result = turn.live?.finish(blob)
   saveTracked(blob,turn.name,'',result,turn.metadata).catch(()=>{
-    $('notice').textContent='Could not auto-save a clip. Download it from Clips before leaving.'
+    $('notice').textContent='Could not save a recording. Check disk space on the Mac.'
   })
   if (result) result.then(data=>turn.show(data.transcript || '[No speech detected]',false,data.ranges))
     .catch(()=>turn.show('[Apple Speech unavailable]',false))
@@ -70,66 +71,42 @@ const colors = ['#a6f2c3','#ffc59e','#9edcff','#e1bdff','#f4e090','#ffbcd7','#af
 let clips = 0, ready = false
 let displayName = ''
 try { displayName = localStorage.getItem('together.name')?.trim() || '' } catch {}
-const disclosureVersion=1
+const disclosureVersion=2
 const myName = ()=>displayName
-function editProfile(field, firstVisit=false) {
-  const isRoom=field==='room'
-  const isConversation=field==='conversation'
+function editProfile(firstVisit=false) {
   const dialog=$('editDialog')
   $('welcome').hidden=!firstVisit
   $('cancelEdit').hidden=firstVisit
   $('saveName').textContent=firstVisit?'I understand and continue':'Save'
   dialog.oncancel=firstVisit ? e=>e.preventDefault() : null
-  $('editLabel').textContent=isConversation?'Conversation name for everyone':isRoom?'Room name':'Display name'
-  $('name').autocomplete=field==='profile'?'nickname':'off'
-  $('name').maxLength=isConversation?80:isRoom?60:30
-  $('name').value=isConversation?conversation.name:isRoom?$('roomName').textContent:displayName
+  $('name').value=displayName
   $('editForm').onsubmit=e=>{
     e.preventDefault()
     const value=$('name').value.trim()
-    if(isConversation) room.renameConversation(value)
-    else if(isRoom) room.rename(value)
-    else {
-      displayName=value
-      $('myName').textContent=value
-      try { localStorage.setItem('together.name',value) } catch {}
-      if (firstVisit) remember('recordingDisclosure',disclosureVersion)
-      else room.identity(value,!!stream)
-    }
+    displayName=value
+    $('myName').textContent=value
+    try { localStorage.setItem('together.name',value) } catch {}
+    if (firstVisit) remember('recordingDisclosure',disclosureVersion)
+    else room?.identity(value,!!stream)
     dialog.close()
   }
   dialog.showModal()
   $('name').select()
 }
-if (!displayName || setting('recordingDisclosure',0,0,disclosureVersion)!==disclosureVersion) {
-  editProfile('profile',true)
+if (host) displayName='Together for Mac'
+else if (!displayName || setting('recordingDisclosure',0,0,disclosureVersion)!==disclosureVersion) {
+  editProfile(true)
   await new Promise(resolve=>$('editDialog').addEventListener('close',resolve,{once:true}))
 }
 $('myName').textContent = displayName
-$('editRoom').hidden = !host
-$('editRoom').onclick=()=>editProfile('room')
-$('editName').onclick=()=>editProfile('profile')
-$('editConversation').onclick=()=>editProfile('conversation')
+$('editName').onclick=()=>editProfile()
 $('cancelEdit').onclick=()=>$('editDialog').close()
-function rosterChanged({roomName,members,owner,id,chosen}) {
+function rosterChanged({roomName,members,id}) {
   for (const source of tracks.keys()) {
     if (!members.some(m=>m.id===source)) finishTrack(source)
   }
   $('roomName').textContent=roomName
-  host = owner===id
-  $('editConversation').disabled=!host
-  $('editConversation').title=host?'Rename conversation':'Only the host can rename the conversation'
-  $('editRoom').hidden = $('newConversation').hidden = !host
-  $('handoff').hidden = !host || members.length<2
-  if (!host) $('providers').hidden = true
-  const select = $('successor')
-  const previous = select.value
-  select.replaceChildren(...members.filter(m=>m.id!==owner).map(m=>new Option(m.name+' · '+m.id.slice(0,4),m.id)))
-  if (members.some(m=>m.id===previous)) select.value = previous
-  $('hint').textContent = host ? 'Manage hosting in Room & invite.' : apple && chosen===id
-    ? 'This Mac is transcribing the room.' : apple
-    ? 'Another device is transcribing. The host can switch devices in Room & invite.'
-    : 'You can follow captions without enabling your microphone.'
+  $('hint').textContent = 'You can follow captions without enabling your microphone.'
   $('roomRosterLabel').textContent = $('peopleLabel').textContent =
     members.length ? 'In this room · '+members.length : 'Connecting…'
   $('people').replaceChildren(...members.map(m=>{
@@ -138,9 +115,6 @@ function rosterChanged({roomName,members,owner,id,chosen}) {
     dot.style.background=colors[m.color]
     const label=document.createElement('span')
     label.textContent=(m.name||'Guest')+(m.id===id?' (you)':'')
-    const role=document.createElement('small')
-    role.textContent=[m.id===owner?'Host':'',m.id===chosen&&m.apple?'Apple Speech':''].filter(Boolean).join(' · ')
-    if(role.textContent) label.append(role)
     const mic=document.createElement('small')
     mic.textContent=m.mic?'Mic on':'Mic off'
     mic.classList.toggle('listening',!!m.mic)
@@ -150,7 +124,6 @@ function rosterChanged({roomName,members,owner,id,chosen}) {
   $('roomRoster').replaceChildren(...Array.from($('people').children,li=>li.cloneNode(true)))
 }
 $('files').hidden = true
-$('transfer').onclick = () => room.transfer($('successor').value)
 function updateControls() {
   $('mic').disabled = !ready || !window.isSecureContext
 }
@@ -162,23 +135,15 @@ for (const height of [7,16,28,14,36,52,26,66,42,24,53,76,48,30,57,22,37,14,25,12
 }
 $('invite').onclick = () => $('roomDialog').showModal()
 $('closeRoom').onclick = () => $('roomDialog').close()
-$('siteSettings').hidden = !config.local
-$('site').value = setting('site',config.public_url || '')
 function showInvite(room) {
-  const url = new URL(location.href)
-  let target = url
-  if (config.local) {
-    try {
-      const site = new URL($('site').value)
-      if (site.protocol === 'https:') target = site
-    } catch {}
-    $('siteHint').textContent = target === url ? 'Local testing only. Enter an HTTPS URL for phones.' : 'Phones open this HTTPS site. Apple Speech stays on this Mac.'
-  }
-  $('roomCode').value = room
-  $('roomCode').hidden = $('codeLabel').hidden = room.length!==5
+  const target = new URL(location.href)
   target.hash = room
   $('link').value = target.href
   $('qr').replaceChildren()
+  if (['127.0.0.1','localhost'].includes(target.hostname)) {
+    $('qr').textContent='Local preview links only work on this Mac.'
+    return
+  }
   if (target.href.length > 500) return
   const code = qrcode(0,'M')
   code.addData(target.href)
@@ -201,12 +166,12 @@ function switchRoom(token) {
   history.replaceState(null,'',location.pathname+location.search+(token ? '#'+token : ''))
   location.reload()
 }
-$('createRoom').onclick = () => switchRoom('')
+
 $('joinForm').onsubmit = event => {
   event.preventDefault()
-  const token = $('joinLink').value.trim().split('#').pop()
+  const token = $('joinLink').value.trim().split('#').pop().toLowerCase()
   if (!validRoom(token)) {
-    $('joinHint').textContent = 'Use a 5-character room code (case-sensitive) or full invite link.'
+    $('joinHint').textContent = 'Enter the eight-character room code or paste the invite link.'
     return
   }
   switchRoom(token)
@@ -288,19 +253,6 @@ function render(msg) {
   $('latest').hidden = atBottom()
 }
 function publish(msg) { room.publish(msg) }
-function save(turn) {
-  if (!turn.frames.length) return
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(wav(turn.frames))
-  audioLinks.set(turn.id,link.href)
-  attachAudio(turn.id)
-  link.download = 'clip-'+(++clips)+'-'+turn.name.replace(/[^a-z0-9_-]/gi,'_')+'.wav'
-  link.textContent = '↓ '+turn.name+' · '+(turn.frames.length/50).toFixed(2)+' s · WAV'
-  if (clips === 1) $('downloads').replaceChildren()
-  $('downloads').prepend(link)
-  $('clear').disabled = false
-  $('clips').textContent = 'Clips ('+clips+')'
-}
 $('clear').onclick = () => {
   stopReplay()
   audioLinks.clear()
@@ -697,7 +649,7 @@ function stop() {
   $('mic').querySelector('span').textContent = 'Turn on mic'
   $('mic').classList.remove('on')
   rmsLine.hidden=true
-  room?.identity(displayName,false)
+  room?.identity?.(displayName,false)
 }
 function processFrame(frame, peak) {
   roomMeter.push(peak)
@@ -755,29 +707,86 @@ function state(info) {
   background.hidden=!(ready && info.comparison && continuous)
   displayBackground()
   participants = info.count
-  $('count').textContent = !participants ? 'Connecting…' : participants+' connected'
+  $('count').textContent = info.ended ? 'Disconnected' : !participants && !host ? 'Connecting…' : participants+' connected'
   setMode(ready)
   if (participants) $('livePage').classList.remove('connecting')
   $('status').textContent = info.ended ? 'Disconnected' : !info.ready ? 'Connecting…'
     : host ? 'Hosting' : info.local ? 'Transcribing' : 'Connected'
-  $('files').hidden = !(ready && info.local) && !clips
+  $('files').hidden = true
   if (wasReady && !ready && stream) stop()
   if (!context || stream) updateControls()
 }
-function providers(members,chosen,owner) {
-  $('providers').hidden = !members.length
-  $('provider').replaceChildren(...members.map(m=>new Option(
-    'Apple Speech · '+(m.id===owner ? 'This device' : m.name+' · '+m.id.slice(0,4)),m.id)))
-  $('provider').value = chosen
+function issue(message) {
+  const banner = $('connectionIssue')
+  banner.hidden = !message
+  banner.textContent = message
 }
+const stages=['Browser supports WebRTC','PeerJS signaling','Room host located','WebRTC data channel','Host signature','Device approval']
+const approvalDialog=$('approval')
+const checks=$('diagnostics')
+let lastFailure=''
+function diagnostics(step,message='') {
+  if (host) return
+  if (message) lastFailure=message
+  if (step===6) lastFailure=''
+  $('checkMessage').textContent=message || (lastFailure?'Last attempt · '+lastFailure:'')
+  $('checks').replaceChildren(...stages.map((title,i)=>{
+    const item=document.createElement('li')
+    const failed=message && i===Math.min(step,stages.length-1)
+    const label=failed?'Failed':i<step?'Passed':i===step?'Waiting':'Pending'
+    item.dataset.state=label
+    item.textContent=title
+    const badge=document.createElement('b')
+    badge.textContent=label
+    item.append(badge)
+    return item
+  }))
+}
+function approval(request) {
+  if (!request) {
+    if (approvalDialog.open) {
+      if (checks.open) checks.close()
+      approvalDialog.close()
+    }
+    return
+  }
+  const {room:code,code:digits,temporary}=request
+  $('status').textContent=$('count').textContent='Awaiting approval'
+  $('pairRoom').textContent='Room '+code
+  $('pairCode').textContent=digits.slice(0,3)+' '+digits.slice(3)
+  $('pairStorage').hidden=!temporary
+  if ($('roomDialog').open) $('roomDialog').close()
+  if (checks.open) checks.close()
+  if (!approvalDialog.open) approvalDialog.showModal()
+}
+$('status').hidden=host
+$('status').onclick=$('pairDiagnostics').onclick=()=>checks.showModal()
+$('cancelPair').onclick=()=>{
+  room?.close()
+  diagnostics(5,'Request cancelled. Reload to request access again.')
+  issue('Request cancelled. Reload to request access again.')
+  $('network').textContent=''
+}
+approvalDialog.oncancel=e=>{e.preventDefault();$('cancelPair').click()}
 let room
 try {
-  room = await createRoom({invite:location.hash.slice(1),apple,audio:receive,caption:render,comparison,
-    state,providers,profile:displayName,rosterChanged,network:message=>$('network').textContent=message,
+  const problem = checkWebRTC()
+  if (problem) {
+    diagnostics(0,problem)
+    throw new Error(problem)
+  }
+  diagnostics(1)
+  const invite=location.hash.slice(1).toLowerCase()
+  if (!host && !validRoom(invite)) {
+    diagnostics(1,'Enter a room code in Room & invite.')
+    throw new Error('Open Room & invite to enter the eight-character room code.')
+  }
+  const callbacks={issue,approval,diagnostics,invite,apple,audio:receive,caption:render,comparison,
+    state,profile:displayName,rosterChanged,network:message=>$('network').textContent=message,
     onConversation(next,switched){
       conversation = next
       $('conversationName').textContent=next.name+' · #'+next.id.slice(0,6)
-      $('liveCode').textContent=room.room.length===5 ? '· Room '+room.room : ''
+      $('liveCode').textContent='· Room '+room.room
       if (!switched) {
         for (const track of tracks.values()) track.info.conversation.name=next.name
         for (const turn of active.values()) turn.metadata.conversation.name=next.name
@@ -800,26 +809,32 @@ try {
         complete(turn)
         active.delete(id)
       }
-    }})
-  $('newConversation').hidden = !host
-  $('newConversation').onclick = ()=>{
-    $('newName').value=''
-    $('newName').placeholder='Conversation '+(conversation.number+1)
-    $('newDialog').showModal()
+    }}
+  if (host) {
+    new MutationObserver(()=>{
+      if ($('notice').textContent) window.webkit.messageHandlers.host.postMessage({error:$('notice').textContent})
+    }).observe($('notice'),{childList:true})
+    const {hostRoom}=await import('./host.js')
+    room=await hostRoom(callbacks,companion,data=>window.webkit.messageHandlers.host.postMessage(data))
+    window.hostCommand=async(action,id)=>{
+      if (action==='history') return showPage('history')
+      if (action==='stop') {
+        room.close()
+        await Promise.allSettled([...saving])
+        return
+      }
+      room.command(action,id)
+    }
+  } else {
+    room=await createRoom(callbacks)
+    showInvite(room.room)
+    $('invite').disabled=false
   }
-  $('cancelNew').onclick=()=>$('newDialog').close()
-  $('newForm').onsubmit=e=>{
-    e.preventDefault()
-    room.startConversation($('newName').value)
-    $('newDialog').close()
-  }
-  $('provider').onchange = () => room.select($('provider').value)
-  $('roomCode').onclick = () => $('roomCode').select()
-  $('site').oninput = () => { remember('site',$('site').value); showInvite(room.room) }
-  showInvite(room.room)
-  if (!location.hash) history.replaceState(null,'','#'+room.room)
 } catch (e) {
+  if (host) window.webkit.messageHandlers.host.postMessage({error:e.message})
+  else issue(e.message)
   $('livePage').classList.remove('connecting')
+  $('status').textContent = $('count').textContent = 'Disconnected'
   $('network').textContent = 'Cannot start sharing. '+e.message
   $('sharing').hidden = true
 }
