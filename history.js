@@ -1,5 +1,5 @@
-import {postAudio} from './speech.js'
-import {wav,liveGate,frameLevel} from './gate.js'
+import {postAudio} from './speech.js?v=6cf5050eff5e'
+import {wav,liveGate,frameLevel} from './gate.js?v=9d5716ad2c60'
 
 export function setting(key,fallback,min,max) {
   try {

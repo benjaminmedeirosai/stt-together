@@ -1,7 +1,7 @@
-import {audioReplayButton,replayButton,stopReplay,setting,remember,groupClips,analysis,speakerReview,setupHelp,rangePlayer} from './history.js'
-import {backgroundInsertions,LiveSpeech,postAudio,score,localClips} from './speech.js'
-import {createRoom,validRoom} from './room.js'
-import {liveGate, wav, PeakHistory, peakStyle, levelHeight, frameLevel,gateEstimates} from './gate.js'
+import {audioReplayButton,replayButton,stopReplay,setting,remember,groupClips,analysis,speakerReview,setupHelp,rangePlayer} from './history.js?v=e28bece717a0'
+import {backgroundInsertions,LiveSpeech,postAudio,score,localClips} from './speech.js?v=6cf5050eff5e'
+import {createRoom,validRoom} from './room.js?v=02e81b6e75a9'
+import {liveGate, wav, PeakHistory, peakStyle, levelHeight, frameLevel,gateEstimates} from './gate.js?v=9d5716ad2c60'
 
 const $ = id => document.getElementById(id)
 setupHelp($('helpDialog'))
@@ -10,10 +10,12 @@ const config = ['localhost','127.0.0.1'].includes(location.hostname)
   ? await fetch('config').then(r=>r.json()).catch(()=>({})) : {}
 const apple = !!config.apple
 function setMode(enabled) {
-  $('mode').textContent = enabled ? 'Apple Speech · English' : 'Simulated text'
-  $('empty').querySelector('p').textContent = enabled
+  $('mode').textContent=enabled?'Apple Speech · English':'Awaiting Mac'
+  $('empty').querySelector('h2').textContent=enabled?'Waiting for speech':'Waiting for transcription'
+  $('empty').querySelector('p').textContent=enabled
     ? 'Captions appear here when anyone in the room speaks.'
-    : 'Speech from the room will appear as numbered words.'
+    : host ? 'Join this room from the Mac, then select it under Room & invite → Transcription device.'
+    : 'The mic will be available when the host connects a transcription device.'
 }
 let conversation, page='live', selectedGroup, listVersion=0
 const saving = new Set()
@@ -65,7 +67,7 @@ function complete(turn) {
 }
 const active = new Map(), rows = new Map()
 const colors = ['#a6f2c3','#ffc59e','#9edcff','#e1bdff','#f4e090','#ffbcd7','#aff3ed','#d7d7ff']
-let clips = 0, ready = host
+let clips = 0, ready = false
 let displayName = ''
 try { displayName = localStorage.getItem('together.name')?.trim() || '' } catch {}
 const disclosureVersion=1
@@ -124,7 +126,8 @@ function rosterChanged({roomName,members,owner,id,chosen}) {
   const previous = select.value
   select.replaceChildren(...members.filter(m=>m.id!==owner).map(m=>new Option(m.name+' · '+m.id.slice(0,4),m.id)))
   if (members.some(m=>m.id===previous)) select.value = previous
-  $('hint').textContent = host ? 'Manage hosting in Room & invite.' : apple
+  $('hint').textContent = host ? 'Manage hosting in Room & invite.' : apple && chosen===id
+    ? 'This Mac is transcribing the room.' : apple
     ? 'This Mac can transcribe. Ask the host to select it under Room & invite.'
     : 'You can follow captions without enabling your microphone.'
   $('roomRosterLabel').textContent = $('peopleLabel').textContent =
@@ -415,23 +418,17 @@ function receiveClip(id, data, color, metadata) {
   if (typeof data === 'string' && data.startsWith('start:')) {
     const name = data.slice(6,36) || 'Guest'
     if (turn) complete(turn)
-    const next = {id:crypto.randomUUID(),name,color,frames:[],words:[]}
+    const next = {id:crypto.randomUUID(),name,color,frames:[]}
     next.metadata = metadata || {startedAt:Date.now(),conversation:{...conversation,roomName:$('roomName').textContent}}
     next.show = (text,partial=true,ranges)=>{
       next.compare?.(text,ranges)
       publish({id:next.id,name,color,text,partial,conversation:next.metadata.conversation?.id})
     }
-    if (apple) {
-      next.live = new LiveSpeech((text,ranges)=>next.show(text,true,ranges),true)
-      next.show('Listening…')
-    }
+    next.live = new LiveSpeech((text,ranges)=>next.show(text,true,ranges),true)
+    next.show('Listening…')
     active.set(id,next)
   } else if (turn) {
-    if (data === 'word' && turn.words.length < 250) {
-      if (turn.live) return
-      turn.words.push('word '+(turn.words.length+1))
-      turn.show(turn.words.join(' '),false)
-    } else if (data === 'end') {
+    if (data === 'end') {
       complete(turn)
       active.delete(id)
     } else if (data?.byteLength === 640 && turn.frames.length < 3000) {
@@ -721,6 +718,7 @@ function processFrame(frame, peak) {
 }
 $('mic').onclick = async () => {
   if (stream) return stop()
+  if (!ready || context) return
   if (!window.isSecureContext) {
     $('notice').textContent = 'Microphones need HTTPS or localhost. This screen can still show captions.'
     return
@@ -732,7 +730,7 @@ $('mic').onclick = async () => {
   try {
     context = new AudioContext()
     await context.resume()
-    await context.audioWorklet.addModule('capture.js')
+    await context.audioWorklet.addModule('capture.js?v=47fa9c98ef5b')
     stream = await openMic()
     if (!ready || page!=='live') return stop()
     roomMeter.live(stream.getAudioTracks()[0])
@@ -751,26 +749,25 @@ $('mic').onclick = async () => {
 }
 let participants = 1
 function state(info) {
+  const wasReady=ready
+  ready=info.ready && info.apple && !info.ended
   continuous=info.continuous
-  background.hidden=!(info.apple && info.comparison && continuous)
+  background.hidden=!(ready && info.comparison && continuous)
   displayBackground()
   participants = info.count
   $('count').textContent = !participants ? 'Connecting…' : participants+' connected'
-  if (participants) {
-    setMode(info.apple)
-    $('livePage').classList.remove('connecting')
-  }
+  setMode(ready)
+  if (participants) $('livePage').classList.remove('connecting')
   $('status').textContent = info.ended ? 'Disconnected' : !info.ready ? 'Connecting…'
     : host ? 'Hosting' : info.local ? 'Transcribing' : 'Connected'
-  $('files').hidden = !info.local && !clips
-  if (ready && !info.ready) stop()
-  ready = info.ready
+  $('files').hidden = !(ready && info.local) && !clips
+  if (wasReady && !ready && stream) stop()
   if (!context || stream) updateControls()
 }
 function providers(members,chosen) {
   $('providers').hidden = members.length < 2
   $('provider').replaceChildren(...members.map(m=>new Option(
-    (m.apple ? 'Apple Speech' : 'Simulated')+' · '+(m===members[0] ? 'This device' : m.name+' · '+m.id.slice(0,4)),m.id)))
+    m.apple ? 'Apple Speech · '+(m===members[0] ? 'This device' : m.name+' · '+m.id.slice(0,4)) : 'No transcription device',m.id)))
   $('provider').value = chosen
 }
 let room

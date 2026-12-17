@@ -44,6 +44,7 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
   let peer, id, host = false, timer, transferring = false
   const guests = new Map()
   const sources = new Map()
+  let directAccepted=false
   let control, direct, chosen = owner, ended = false
   let members = []
   let roomName = 'Together room'
@@ -81,9 +82,9 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
 
   function refresh() {
     const local = chosen === id
-    const available = connected() && (local || !!receiver()?.open)
+    const available = connected() && (local || (receiver()?.open && (host || chosen===owner || directAccepted)))
     const provider=members.find(m=>m.id===chosen)
-    state({ready:available,local,apple:!!provider?.apple,continuous:!!provider?.continuous,comparison:!!provider?.comparison,
+    state({ready:!!available,local,apple:!!provider?.apple,continuous:!!provider?.continuous,comparison:!!provider?.comparison,
       count:members.length,ended})
   }
   function remember(msg) {
@@ -104,7 +105,7 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
   }
   function input(from, data) {
     const member = members.find(m=>m.id===from)
-    if (!member || chosen!==id) return
+    if (!apple || !member || chosen!==id) return
     // Reply on the sender's audio channel. Never broadcast the ungated text.
     audio(from,data,member.color,member.name,msg=>{
       if (ended || chosen!==id) return
@@ -135,6 +136,7 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
     ch.on('data',msg=>{ if (msg?.leave) fail() })
     ch.on('error',fail)
     setTimeout(()=>{ if (!ch.open) fail() },20000)
+    return fail
   }
 
   function update(roster) {
@@ -165,10 +167,11 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
       if (chosen !== id || !members.some(m=>m.id===from)) ch.close()
     }
     if (!host && chosen !== owner && chosen !== id && !direct) {
+      directAccepted=false
       const ch = direct = peer.connect(chosen, options('audio'))
       ch.on('open',()=>ch.send({secret}))
       ch.on('data',msg=>{
-        if (msg?.accepted && ch===direct) refresh()
+        if (msg?.accepted && ch===direct) { directAccepted=true; refresh() }
         if (msg?.comparison && ch===direct) comparison(msg.comparison)
       })
       cleanup(ch,()=>{
@@ -198,8 +201,10 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
     if ((!host && (!apple || ch.label!=='audio')) || (host && ch.label!=='room')) return ch.close()
     let accepted = false
     const timeout = setTimeout(()=>{ if (!accepted) ch.close() },15000)
-    cleanup(ch,()=>{
+    let watchdog
+    const disconnect=cleanup(ch,()=>{
       clearTimeout(timeout)
+      clearInterval(watchdog)
       if (map.get(from)!==ch) return
       map.delete(from)
       input(from,'mute')
@@ -208,13 +213,23 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
         announce(chosen===from ? owner : chosen)
       }
     })
+    // A closed Mac tab can leave WebRTC reporting an open channel.
+    // Updated guests already ping every three seconds.
+    let lastSeen=performance.now()
     ch.on('data',msg=>{
       if (peer!==session || ended || (accepted && map.get(from)!==ch)) return
+      lastSeen=performance.now()
       if (!accepted) {
         if (msg?.secret !== secret || map.has(from)) return ch.close()
         accepted = true
         map.set(from,ch)
         if (host) {
+          if (msg.apple && msg.heartbeat) {
+            watchdog=setInterval(()=>{
+              if (ended || session!==peer || map.get(from)!==ch) return clearInterval(watchdog)
+              if (chosen===from && performance.now()-lastSeen>10000) disconnect()
+            },1000)
+          }
           const key=typeof msg.speakerId==='string' && /^[a-f0-9]{32}$/.test(msg.speakerId)?msg.speakerId:random()
           members.push({id:from,speakerId:key,apple:msg.apple===true,continuous:msg.continuous===true,comparison:msg.comparison===true,color:colors.get(key) || 1+nextColor++%7,
             name:String(msg.name || 'Guest').slice(0,30),mic:false})
@@ -284,7 +299,7 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
       const handshake = setTimeout(()=>{
         if (current() && !members.length) retry('Waiting for the host. Retrying…')
       },15000)
-      ch.on('open',()=>{ if (current()) ch.send({secret,speakerId,apple,continuous:true,comparison:true,name:profile,
+      ch.on('open',()=>{ if (current()) ch.send({secret,speakerId,apple,heartbeat:true,continuous:true,comparison:true,name:profile,
         resume:conversation?.id || resume?.conversation?.id || ''}) })
       ch.on('data',msg=>{
         if (!current()) return
