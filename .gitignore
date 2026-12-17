@@ -1,0 +1,18 @@
+# Build output and local macOS state
+.build/
+*.app/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Recordings, device approvals and local credentials
+/assets/
+Recordings/
+*.wav
+*.aiff
+host.json
+.env
+.env.*
+*.key
+*.pem
+*.p12
