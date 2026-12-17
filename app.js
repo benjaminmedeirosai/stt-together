@@ -1,6 +1,6 @@
 import {audioReplayButton,replayButton,stopReplay,setting,remember,groupClips,analysis,speakerReview,setupHelp,rangePlayer} from './history.js?v=e28bece717a0'
 import {backgroundInsertions,LiveSpeech,postAudio,score,localClips} from './speech.js?v=6cf5050eff5e'
-import {createRoom,validRoom} from './room.js?v=02e81b6e75a9'
+import {createRoom,validRoom} from './room.js?v=8906c258794e'
 import {liveGate, wav, PeakHistory, peakStyle, levelHeight, frameLevel,gateEstimates} from './gate.js?v=9d5716ad2c60'
 
 const $ = id => document.getElementById(id)
@@ -14,8 +14,8 @@ function setMode(enabled) {
   $('empty').querySelector('h2').textContent=enabled?'Waiting for speech':'Waiting for transcription'
   $('empty').querySelector('p').textContent=enabled
     ? 'Captions appear here when anyone in the room speaks.'
-    : host ? 'Join this room from the Mac, then select it under Room & invite → Transcription device.'
-    : 'The mic will be available when the host connects a transcription device.'
+    : host ? 'Join this room from the Mac running Together. Transcription connects automatically.'
+    : 'The mic will be available when a Mac running Together connects.'
 }
 let conversation, page='live', selectedGroup, listVersion=0
 const saving = new Set()
@@ -128,7 +128,7 @@ function rosterChanged({roomName,members,owner,id,chosen}) {
   if (members.some(m=>m.id===previous)) select.value = previous
   $('hint').textContent = host ? 'Manage hosting in Room & invite.' : apple && chosen===id
     ? 'This Mac is transcribing the room.' : apple
-    ? 'This Mac can transcribe. Ask the host to select it under Room & invite.'
+    ? 'Another device is transcribing. The host can switch devices in Room & invite.'
     : 'You can follow captions without enabling your microphone.'
   $('roomRosterLabel').textContent = $('peopleLabel').textContent =
     members.length ? 'In this room · '+members.length : 'Connecting…'
@@ -764,10 +764,10 @@ function state(info) {
   if (wasReady && !ready && stream) stop()
   if (!context || stream) updateControls()
 }
-function providers(members,chosen) {
-  $('providers').hidden = members.length < 2
+function providers(members,chosen,owner) {
+  $('providers').hidden = !members.length
   $('provider').replaceChildren(...members.map(m=>new Option(
-    m.apple ? 'Apple Speech · '+(m===members[0] ? 'This device' : m.name+' · '+m.id.slice(0,4)) : 'No transcription device',m.id)))
+    'Apple Speech · '+(m.id===owner ? 'This device' : m.name+' · '+m.id.slice(0,4)),m.id)))
   $('provider').value = chosen
 }
 let room

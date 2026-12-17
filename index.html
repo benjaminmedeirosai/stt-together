@@ -89,12 +89,12 @@
   <div id="providers" hidden>
     <label for="provider">Transcription device</label>
     <select id="provider"></select>
-    <p>Choose a trusted Mac to receive room audio. Changing devices ends the current clips.</p>
+    <p>The first available Mac receives room audio automatically. Changing devices ends the current clips.</p>
   </div>
   <div id="sharing">
     <label id="codeLabel" for="roomCode">Room code (case-sensitive)</label>
     <input id="roomCode" readonly>
-    <p>Anyone with this link can join, send audio and read captions.</p>
+    <p>Share only with people you trust. Anyone with the link can join and read captions. A Mac that joins can become the recording device.</p>
     <div id="qr"></div>
     <label for="link">Room link</label>
     <input id="link" readonly>
@@ -197,5 +197,5 @@
 </template>
 <script src="peerjs.min.js?v=7604d8c31bec"></script>
 <script src="qrcode.js?v=18ae399f8118"></script>
-<script type="module" src="app.js?v=1fc2265836ba"></script>
+<script type="module" src="app.js?v=9f296e476253"></script>
 </html>

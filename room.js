@@ -184,15 +184,18 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
     refresh()
   }
   function announce(next=chosen,current=conversation) {
+    // Membership is in join order. Keep a valid manual choice across updates.
+    const macs=members.filter(m=>m.apple && (m.id===owner || guests.get(m.id)?.open))
+    if (!macs.some(m=>m.id===next)) next=macs[0]?.id ?? owner
     const roster = {heartbeat:true,members,chosen:next,conversation:current,roomName}
     // Notify the receiving Mac before any member starts sending to it.
     guests.get(next)?.send({roster})
     for (const [key,ch] of guests) if (ch.open && key!==next) ch.send({roster})
     update(roster)
-    providers(members.filter(m=>m.apple || m.id===owner),chosen)
+    providers(macs,chosen,owner)
   }
   function select(next) {
-    if (host && members.some(m=>m.id===next && (m.apple || next===owner))) announce(next)
+    if (host && members.some(m=>m.id===next && m.apple)) announce(next)
   }
   function incoming(ch) {
     const session = peer
@@ -210,7 +213,7 @@ export async function createRoom({invite, apple, audio, caption, comparison, sta
       input(from,'mute')
       if (host) {
         members = members.filter(m=>m.id!==from)
-        announce(chosen===from ? owner : chosen)
+        announce()
       }
     })
     // A closed Mac tab can leave WebRTC reporting an open channel.
